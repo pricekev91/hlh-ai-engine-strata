@@ -18,9 +18,10 @@ Strata path (Qwen3.8-Flash-Next IQ3_S/IQ3_XXS on Tesla V100 GV100GL 32GB via OCu
 	4) FREE THE V100: stop hlh-ai-engine-egpu (LXC 111, llama.cpp) + onboot 0
 	   (Strata and llama.cpp both want the 32 GB of VRAM; 111's config is kept intact
 	    for revert: pct set 111 --onboot 1 && pct start 111)
-	5) Ensure SSD model dataset (rpool/strata-models -> /strata-models) + seed the
-	   IQ3_S GGUF shard pair onto it (from the HDD copy if present), then create
-	   privileged LXC 115 (hlh-ai-engine-strata) at 192.168.1.15 with mp0 + mp1
+	5) Ensure SSD model dataset (rpool/strata-models -> /strata-models), PURGE it
+	   (any quant/fine-tune) and copy the base IQ3_S GGUF shard pair from the HDD
+	   copy - every deploy is a consistent rebuild on the published weights - then
+	   create privileged LXC 115 (hlh-ai-engine-strata) at 192.168.1.15 with mp0 + mp1
 	6) Add cgroup + /dev/nvidia* bind-mounts for single GV100 (c5:00.0)
 	7) Start container + set root password + root-login sshd drop-in, then run the
 	   Strata bootstrap
@@ -513,67 +514,87 @@ if ! zfs list "$SSD_DATASET" >/dev/null 2>&1; then
 		|| { echo "ERROR: zfs create $SSD_DATASET failed (does SSD pool ${SSD_POOL} exist? override with SSD_POOL=<pool>)" >&2; exit 1; }
 fi
 mkdir -p "${MODEL_SSD_HOST_DIR}"
-# Seed the ${MODEL_QUANT} shard pair onto the SSD. The dataset is disposable:
-# the HDD copy under ${MODEL_HOST_DIR} is the source of truth. When the wanted
-# pair is not already present, delete EVERYTHING in the dataset first, then
-# copy - the 128 GB boot pool cannot hold two pairs, and a stale pair (old
-# quant or a fine-tune variant, e.g. abliterated) matching no pattern used to
-# deadlock the seed on the capacity gate below. Refuse to purge unless both
-# HDD source shards exist, so a purge can never strand the box without a model.
+# Seed the ${MODEL_QUANT} shard pair onto the SSD. The dataset is disposable, and the
+# deploy is a CONSISTENT rebuild: whatever is on it - a different quant, or a fine-tune
+# variant such as the abliterated pair this CT ran from 2026-10-23 - is deleted and the
+# published BASE ${MODEL_QUANT} pair is copied from the HDD on every run. Keeping a pair
+# because it happens to match the published name made two deploys of the same commit able
+# to run different weights; a variant matching no pattern deadlocked the old seed. The
+# HDD copy under ${MODEL_HOST_DIR} is the source of truth (the 128 GB boot pool cannot
+# hold two pairs). Refuse to delete anything unless BOTH HDD source shards exist, so the
+# purge can never strand the box without a model.
 GGUF_STEM="Qwen3.8-Flash-Next-GSQ-RCO-${MODEL_QUANT}"
-SSD_PAIR_READY=1
+SRC_PATHS=()
+NEED_BYTES=0
 for _i in 00001 00002; do
-	[ -s "${MODEL_SSD_HOST_DIR}/${GGUF_STEM}-${_i}-of-00002.gguf" ] || SSD_PAIR_READY=0
-done
-if [ "$SSD_PAIR_READY" = "1" ]; then
-	echo "  SSD pair present: ${GGUF_STEM}-*.gguf - keeping it"
-else
-	SRC_PATHS=()
-	NEED_BYTES=0
-	for _i in 00001 00002; do
-		_f="${GGUF_STEM}-${_i}-of-00002.gguf"
-		if [ -s "${MODEL_HOST_DIR}/${_f}" ]; then
-			_src="${MODEL_HOST_DIR}/${_f}"
-		elif [ -s "${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}" ]; then
-			_src="${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}"
-		else
-			# A fine-tune variant on the SSD (e.g. the abliterated pair this CT has run
-			# since 2026-10-23) matches no published-name pattern, so the purge is
-			# refused - correctly, but cryptically. Name what IS there and the way back.
-			_FOUND="$(find "${MODEL_SSD_HOST_DIR}" "${MODEL_HOST_DIR}/${MODEL_QUANT}" "${MODEL_HOST_DIR}" -maxdepth 1 -name 'Qwen3.8-Flash-Next-*-of-00002.gguf' 2>/dev/null | sed 's|.*/||' | sort -u | head -4 | tr '\n' ' ' || true)"
-			echo "ERROR: ${_f} is not on the HDD under ${MODEL_HOST_DIR} - refusing to purge ${MODEL_SSD_HOST_DIR}" >&2
-			[ -n "${_FOUND// /}" ] && echo "       pairs on disk instead: ${_FOUND}" >&2
-			echo "       Strata resolves --gguf-dir by the EXACT published name, so a variant pair cannot stand in for ${MODEL_QUANT}." >&2
-			echo "       Either seed the published ${MODEL_QUANT} pair on the HDD, or finish the rebuild on ${MODEL_QUANT} and" >&2
-			echo "       then switch: ${MODEL_HOST_DIR}/strata-switch-model.sh --to <tag> (it re-seeds the SSD from the HDD copy of that tag)." >&2
-			exit 1
-		fi
-		SRC_PATHS+=("$_src")
-		NEED_BYTES=$((NEED_BYTES + $(stat -c%s "$_src")))
-	done
-	echo "  SSD pair absent - purging all of ${MODEL_SSD_HOST_DIR} (any quant/variant), then seeding ${MODEL_QUANT}..."
-	find "${MODEL_SSD_HOST_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-	# Capacity gate (3phase-tunning. §3.4) AFTER the purge: refuse to start the
-	# copy unless the pool holds the full pair + 8G headroom even now.
-	AVAIL_BYTES=$(zfs get -Hp -o value available "$SSD_DATASET" 2>/dev/null || echo 0)
-	MIN_BYTES=$((NEED_BYTES + 8 * 1024 * 1024 * 1024))
-	if [ "$AVAIL_BYTES" -lt "$MIN_BYTES" ]; then
-		echo "ERROR: not enough space on ${SSD_DATASET} to seed ${MODEL_QUANT} (need $(numfmt --to=iec "$NEED_BYTES") + 8G headroom, avail $(numfmt --to=iec "$AVAIL_BYTES") even after purging)." >&2
+	_f="${GGUF_STEM}-${_i}-of-00002.gguf"
+	if [ -s "${MODEL_HOST_DIR}/${_f}" ]; then
+		_src="${MODEL_HOST_DIR}/${_f}"
+	elif [ -s "${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}" ]; then
+		_src="${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}"
+	else
+		_FOUND="$(find "${MODEL_HOST_DIR}/${MODEL_QUANT}" "${MODEL_HOST_DIR}" -maxdepth 1 -name 'Qwen3.8-Flash-Next-*-of-00002.gguf' 2>/dev/null | sed 's|.*/||' | sort -u | head -6 | tr '\n' ' ' || true)"
+		echo "ERROR: ${_f} is not on the HDD under ${MODEL_HOST_DIR} - refusing to purge ${MODEL_SSD_HOST_DIR}." >&2
+		[ -n "${_FOUND// /}" ] && echo "       pairs on the HDD: ${_FOUND}" >&2
+		echo "       The deploy always restores the BASE ${MODEL_QUANT} pair; Strata resolves --gguf-dir by the exact" >&2
+		echo "       published name, so a fine-tune (e.g. -abliterated) cannot stand in for it. Seed the base pair on" >&2
+		echo "       the HDD, or deploy and then switch to the fine-tune: ${MODEL_HOST_DIR}/strata-switch-model.sh --to iq3_s_abliterated" >&2
 		exit 1
 	fi
-	for _src in "${SRC_PATHS[@]}"; do
-		_f="$(basename "$_src")"
-		echo "  Seeding ${_f} from $(dirname "$_src") (HDD -> SSD, a few minutes)..."
-		if command -v rsync >/dev/null 2>&1; then
-			rsync -a --info=progress2 "$_src" "${MODEL_SSD_HOST_DIR}/${_f}"
-		else
-			cp "$_src" "${MODEL_SSD_HOST_DIR}/${_f}"
-		fi
-		if [ -s "${_src}.done" ]; then
-			cp -a "${_src}.done" "${MODEL_SSD_HOST_DIR}/${_f}.done"
-		fi
-	done
+	SRC_PATHS+=("$_src")
+	NEED_BYTES=$((NEED_BYTES + $(stat -c%s "$_src")))
+done
+echo "  Purging all of ${MODEL_SSD_HOST_DIR} (any quant/variant), then seeding the base ${MODEL_QUANT} pair..."
+# Project what the purge will return BEFORE deleting anything: the dataset is the only
+# local copy of whatever is running, and a purge that cannot be followed by a seed leaves
+# the box with no model at all (the LXC is already destroyed by now).
+_AVAIL_NOW=$(zfs get -Hp -o value available "$SSD_DATASET" 2>/dev/null || echo 0)
+_OLD_USED=$(zfs get -Hp -o value used "$SSD_DATASET" 2>/dev/null || echo 0)
+MIN_BYTES=$((NEED_BYTES + 8 * 1024 * 1024 * 1024))
+if [ $((_AVAIL_NOW + _OLD_USED)) -lt "$MIN_BYTES" ]; then
+	echo "ERROR: even after purging ${SSD_DATASET} (used $(numfmt --to=iec "$_OLD_USED"), avail $(numfmt --to=iec "$_AVAIL_NOW")) the pool cannot hold $(numfmt --to=iec "$NEED_BYTES") + 8G headroom - nothing was deleted." >&2
+	exit 1
 fi
+find "${MODEL_SSD_HOST_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+# Capacity gate (3phase-tunning. §3.4) AFTER the purge: refuse to start the copy unless
+# the pool holds the full pair + 8G headroom. ZFS reports the freed blocks only once the
+# transaction group commits (seconds, longer under load), so reading `available` once
+# right here is wrong - on 2026-12-01 it read a stale 8.6G after a successful purge and
+# aborted the deploy with LXC 115 already destroyed. The switcher learned this in 0.5.7
+# (wait for ZFS to report the freed space); the deploy did not.
+AVAIL_BYTES=0
+for _try in $(seq 1 30); do
+	AVAIL_BYTES=$(zfs get -Hp -o value available "$SSD_DATASET" 2>/dev/null || echo 0)
+	[ "$AVAIL_BYTES" -ge "$MIN_BYTES" ] && break
+	if [ "$_try" = 1 ]; then
+		echo "  waiting for ZFS to report the purged space (now $(numfmt --to=iec "$AVAIL_BYTES"), need $(numfmt --to=iec "$MIN_BYTES"))..."
+	fi
+	sleep 2
+done
+if [ "$AVAIL_BYTES" -lt "$MIN_BYTES" ]; then
+	echo "ERROR: not enough space on ${SSD_DATASET} to seed ${MODEL_QUANT} (need $(numfmt --to=iec "$NEED_BYTES") + 8G headroom, avail $(numfmt --to=iec "$AVAIL_BYTES")) after 60 s." >&2
+	echo "       The purge is done and the old pair is gone; free space (snapshots count) and re-run - the seed is idempotent." >&2
+	exit 1
+fi
+for _src in "${SRC_PATHS[@]}"; do
+	_f="$(basename "$_src")"
+	echo "  Seeding ${_f} from $(dirname "$_src") (HDD -> SSD, a few minutes)..."
+	if command -v rsync >/dev/null 2>&1; then
+		rsync -a --info=progress2 "$_src" "${MODEL_SSD_HOST_DIR}/${_f}"
+	else
+		cp "$_src" "${MODEL_SSD_HOST_DIR}/${_f}"
+	fi
+	# A consistent rebuild means the bytes that land are the bytes that were published:
+	# a short rsync must not look like a seeded pair to the bootstrap's pre-flight.
+	_src_sz=$(stat -c%s "$_src"); _dst_sz=$(stat -c%s "${MODEL_SSD_HOST_DIR}/${_f}" 2>/dev/null || echo 0)
+	if [ "$_src_sz" != "$_dst_sz" ]; then
+		echo "ERROR: ${_f} copied ${_dst_sz} B, expected ${_src_sz} B - the SSD copy is incomplete, not starting the bootstrap." >&2
+		exit 1
+	fi
+	if [ -s "${_src}.done" ]; then
+		cp -a "${_src}.done" "${MODEL_SSD_HOST_DIR}/${_f}.done"
+	fi
+done
 # The model switcher (strata-switch-model.sh) runs on the Proxmox host; the repo
 # is its source of truth, so install it onto the model dataset every deploy.
 if [ -s "${SCRIPT_DIR}/strata-switch-model.sh" ]; then

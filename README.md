@@ -119,8 +119,10 @@ What that does, in order:
 4. `[3/7]` **Free the V100**: stop LXC 111 (`hlh-ai-engine-egpu`) and set it to
    `onboot 0` (config kept; revert = `pct set 111 --onboot 1 && pct start 111`).
 5. `[4/7]` Ensure the SSD dataset `rpool/strata-models` (mountpoint
-   `/strata-models`) and seed the IQ3_S shard pair onto it (idempotent; copies
-   from `/srv/ai/models` if not already on SSD). Then create LXC 115:
+   `/strata-models`), **purge whatever is on it** (any quant, or a fine-tune
+   such as the abliterated pair — every deploy restores the base IQ3_S weights)
+   and copy the published IQ3_S shard pair from `/srv/ai/models` (refuses to
+   purge if the HDD pair is missing; verifies the copied size). Then create LXC 115:
    privileged, 24 cores, 55 GB RAM, 64 GB rootfs on `RaidZ1-6TB`,
    `mp0 /srv/ai/models` + `mp1 /strata-models → /srv/ssd-models`,
    IP `192.168.1.15/24` gw `.1`, `onboot 1`.
@@ -276,7 +278,9 @@ hlh-ai-engine-strata/
   wiring simultaneously — VRAM (32 GB) is the shared resource, so don't run
   both loaded at once.
 - **Rebuild 115**: re-run `./deploy-hlh-ai-engine-strata.sh --yes`. Model data
-  survives: packs in `/srv/ai/models/strata` (ZFS mount) and the IQ3_S shard
-  pair in `rpool/strata-models` (SSD). `[4/7]` re-seeds the SSD dataset from
-  `/srv/ai/models` if the shards are missing, and the bootstrap packs from the
-  local SSD shards — no model download.
+  survives: packs in `/srv/ai/models/strata` (ZFS mount). `[4/7]` **always
+  purges** `rpool/strata-models` and re-copies the base IQ3_S pair from
+  `/srv/ai/models` — a deploy is a consistent rebuild, so a fine-tune (e.g.
+  `-abliterated`) never survives one; switch back with
+  `./strata-switch-model.sh --to iq3_s_abliterated`. The bootstrap packs from
+  the local SSD shards — no model download.

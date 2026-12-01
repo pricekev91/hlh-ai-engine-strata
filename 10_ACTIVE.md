@@ -19,17 +19,22 @@ Active items in progress. These are the current focus areas.
 - [ ] **Deploy 0.2.23 + record before/after bench** — on prox01:
   `cd /root/git/hlh-ai-engine-strata && git pull && ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
   (~10–40 min engine compile, pack from the SSD shards, no model download).
-  ⚠ **As the datasets stand this aborts at [3/7]**: `/strata-models` and
-  `/srv/ai/models/IQ3_S` hold the **abliterated** pair
-  (`Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-…`), and Strata resolves
-  `--gguf-dir` by the exact *published* name, so a redeploy wants
-  `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf` on the HDD. It
-  refuses to purge, so the running box keeps its shards — then get back to the
-  fine-tune with `/srv/ai/models/strata-switch-model.sh --to iq3_s_abliterated`
-  (v1.2.0 knows the terminal/ layout), or seed the published pair first.
+  `[4/7]` **always purges** `/strata-models` and copies the **base** IQ3_S pair
+  from `/srv/ai/models/IQ3_S/` (`Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`,
+  both shards there), so the uncensored/abliterated fine-tune this CT ran from
+  2026-10-23 does **not** survive a deploy — that is deliberate (consistent
+  rebuilds, CHANGELOG 0.5.9).
   After it is up: `/health` (`images: true`), one real picture through
   `/v1/chat/completions`, the 0.5.4 bench ladder, expert hit rate — deltas here.
+  Back to the fine-tune afterwards: `/srv/ai/models/strata-switch-model.sh --to iq3_s_abliterated`.
   Rollback if 0.2.23 misbehaves: `STRATA_COMMIT=0bdcef4682c5371f7bcf130c41791c7849d78205 ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
+- [ ] **First 0.5.8 deploy attempt aborted at [4/7]** — 2026-12-01 14:27. LXC 115
+  was already destroyed at `[2/7]`; the purge of `/strata-models` succeeded but
+  the seed's space gate read a **stale `zfs available`** (8.6G while the purge
+  had just freed 83.9 GB) and refused to copy. Model pair intact on the HDD.
+  Fixed in **0.5.9** (wait for ZFS to report freed space + pre-purge projection
+  + always reseed the base pair). Recovery is a plain re-run on 0.5.9: the
+  dataset is empty, `avail` is 86.7 GiB.
 
 ## Active (V100 LXC 115 Strata sm_70) — nuke/rebuild on Strata 0.2.11 (engine 0.1.57)
 

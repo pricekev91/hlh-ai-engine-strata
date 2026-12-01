@@ -8,6 +8,51 @@ This repo's version line is independent of the Strata engine pin (see
 [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) § Versioning note); the pin is
 recorded in each release entry.
 
+## [0.5.9] - 2026-12-01
+
+### Changed — every deploy restores the BASE pair: the SSD is always purged and reseeded
+
+The seed used to keep an SSD pair that matched the published `IQ3_S` names and
+purge only when it did not. That made two deploys of the same commit able to run
+different weights (whatever happened to be on the SSD), and the fine-tune this
+CT actually runs — `Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-…` — only
+survived or vanished depending on which branch the check took. A deploy is now
+a **consistent rebuild**:
+
+- `rpool/strata-models` is **purged on every run** (any quant, any fine-tune)
+  and the published base `IQ3_S` pair is copied from `/srv/ai/models`. No
+  "pair already present" short-circuit, no variant matching.
+- The purge still refuses to run unless **both** HDD source shards exist, so it
+  can never strand the box without a model; the error now names the pairs it
+  found on the HDD and points at the switcher for the fine-tune
+  (`strata-switch-model.sh --to iq3_s_abliterated`).
+- Each copied shard is **size-checked** against its source before the bootstrap
+  runs, so a short rsync cannot look like a seeded pair.
+- A pre-purge projection (`available + used`) refuses before deleting anything
+  when even a full purge cannot hold the pair + 8 GiB.
+
+### Fixed — the space gate read a stale `zfs available` and aborted after purging
+
+The first 0.2.23 deploy (v0.5.8) reached `[4/7]`, purged the SSD, and then
+refused to copy:
+
+```
+ERROR: not enough space on rpool/strata-models to seed IQ3_S (need 78G + 8G headroom, avail 8.6G even after purging).
+```
+
+The purge had freed the space. ZFS reports freed blocks only once the
+transaction group commits; the gate read `zfs get -Hp -o value available`
+**once**, immediately after `rm -rf`. Seconds later the dataset was empty and
+`available` was 86.7 GiB — the same run would have passed. LXC 115 had already
+been destroyed at `[2/7]`, so the board was left with no service; the model pair
+was intact on the HDD.
+
+- The gate now **waits up to 60 s** for `available` to reach need + 8 GiB,
+  printing the figure once. This is the fix the model switcher got in 0.5.7
+  (`5a8934d`) and the deploy never picked up.
+- The timeout message states that the purge is done and that the seed is
+  idempotent, so the recovery is a plain re-run.
+
 ## [0.5.8] - 2026-12-01
 
 ### Changed — engine pin 0.2.11 → **0.2.23** (in-repo engine 0.1.70), second bump under the upgrade policy
