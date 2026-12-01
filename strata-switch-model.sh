@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # strata-switch-model.sh
-# Version: 1.1.0
+# Version: 1.2.0
 # Description: Model switcher for the Strata AI engine (LXC 115, Tesla V100 GV100 32GB, sm_70 EXPERIMENTAL).
 #              Runs on the PROXMOX HOST (prox01) - it needs pct, zfs and the host path of the SSD
 #              model dataset (/strata-models = rpool/strata-models = CT /srv/ssd-models).
@@ -13,8 +13,10 @@
 #   2. stops strata.service and deletes the PREVIOUS model's shards from the SSD dataset;
 #   3. copies ONLY the new model's shard pair HDD -> SSD, because Strata reads the PLE n-gram table
 #      (unbuffered, on the token path) and the native experts from SSD - tok/s depends on it;
-#   4. writes /opt/strata/strata-<tag>.json, repoints the unit, starts it, waits for /health and
-#      verifies the model name; on failure it reverts the unit/config and re-seeds the old shards.
+#   4. writes strata-<tag>.json into the Strata install (0.2.16+: /opt/strata/terminal/,
+#      older installs: /opt/strata/ - detected in the CT), repoints the unit, starts it,
+#      waits for /health and verifies the model name; on failure it reverts the
+#      unit/config and re-seeds the old shards.
 #
 # Usage:
 #   strata-switch-model.sh                      interactive: show models, switch by number or tag
@@ -35,7 +37,7 @@
 #   --strict           treat a size mismatch as fatal
 set -euo pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 LXC="${STRATA_LXC:-115}"
 MODEL_HOST_DIR="/srv/ai/models"                 # CT mp0  -> /srv/ai/models
 SSD_HOST_DIR="/strata-models"                   # rpool/strata-models, CT mp1 -> /srv/ssd-models
@@ -72,6 +74,11 @@ warn() { echo "[strata-switch] WARNING: $*" >&2; }
 die()  { echo "[strata-switch] ERROR: $*" >&2; exit 1; }
 run()  { if [ "$DRY_RUN" = 1 ]; then echo "    DRY-RUN: $*"; return 0; fi; "$@"; }
 ct()   { pct exec "$LXC" -- "$@"; }
+# Strata 0.2.16 moved what setup writes (its venv, tools/, the run configs and logs) into
+# terminal/; a pre-0.2.16 install keeps them at the clone root. Detect it in the CT once -
+# read-only, so --dry-run is safe - and fall back to the root layout if the marker is gone.
+APP_DIR="$STRATA_DIR"
+ct test -f "$STRATA_DIR/terminal/setup.py" 2>/dev/null && APP_DIR="$STRATA_DIR/terminal"
 gb()   { numfmt --to=iec --suffix=B "${1:-0}"; }
 gib()  { echo "$(( ${1:-0} / 1073741824 ))"; }
 short(){ sed -e 's|Qwen3[.]8-Flash-Next-GSQ-RCO-||' -e 's|-00001-of-00002[.]gguf|.shard1|' -e 's|-00002-of-00002[.]gguf|.shard2|' -e 's|[.]gguf$||'; }
@@ -161,8 +168,8 @@ build_pack() {
   local tag="$1" src1="${TAG_SRC1[$tag]}" out="$PACKS_DIR/$tag"
   log "building pack $out: reads $(gb "$(stat -c %s "$src1")"), writes ~50 GB (15-45 min on the HDD pool)"
   mkdir -p "$out"
-  ct bash -c "cd $STRATA_DIR && nice -n 19 ionice -c 3 .venv/bin/python tools/iq_pack.py --gguf '$src1' --out '$out' --experts-bin" 2>&1 | tee -a "$PACKS_DIR/build-$tag.log"
-  ct bash -c "cd $STRATA_DIR && .venv/bin/python tools/strata_tokenizer.py --gguf '$src1' --out '$out'" 2>&1 | tee -a "$PACKS_DIR/build-$tag.log"
+  ct bash -c "cd $APP_DIR && nice -n 19 ionice -c 3 .venv/bin/python tools/iq_pack.py --gguf '$src1' --out '$out' --experts-bin" 2>&1 | tee -a "$PACKS_DIR/build-$tag.log"
+  ct bash -c "cd $APP_DIR && .venv/bin/python tools/strata_tokenizer.py --gguf '$src1' --out '$out'" 2>&1 | tee -a "$PACKS_DIR/build-$tag.log"
   pack_ok "$out" || die "the pack build finished but $out is still incomplete"
 }
 
@@ -469,8 +476,8 @@ else
   gen_config "$LIVE" "$TAG" "$PACK" "$NATIVE" "$PLE" "$DATA_DIR/$TAG/expert-profile.bin" > "$CFG_STORE/strata-$TAG.json"
 fi
 
-run ct cp "$CFG_STORE/strata-$TAG.json" "$STRATA_DIR/strata-$TAG.json"
-run ct sed -i "s|--config [^ ]*|--config $STRATA_DIR/strata-$TAG.json|" "$UNIT"
+run ct cp "$CFG_STORE/strata-$TAG.json" "$APP_DIR/strata-$TAG.json"
+run ct sed -i "s|--config [^ ]*|--config $APP_DIR/strata-$TAG.json|" "$UNIT"
 run ct systemctl daemon-reload
 run ct systemctl start "$SERVICE"
 
@@ -486,7 +493,7 @@ try:
 except Exception:
     print("    health: " + sys.stdin.read())' 2>/dev/null || true
   echo "$TAG switched at $(date -Is)" >> "$LOG_FILE"
-  log "engine log: pct exec $LXC -- tail -f $STRATA_DIR/strata-$TAG.log"
+  log "engine log: pct exec $LXC -- tail -f $APP_DIR/strata-$TAG.log"
   log "back to the previous model: $0 --rollback"
   exit 0
 fi

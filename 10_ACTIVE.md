@@ -2,6 +2,35 @@
 
 Active items in progress. These are the current focus areas.
 
+## Active (V100 LXC 115 Strata sm_70) — rebuild on Strata 0.2.23 (engine 0.1.70)
+
+- [x] **Pin bumped 0.2.11 → 0.2.23** (`4560d0379348`, in-repo engine **0.1.70**,
+  upstream tag 2026-11-27) — 2026-12-01, second bump under
+  `docs/UPGRADE_POLICY.md`. Scoped review **PASS** (3,234 commits, 542 risk-area,
+  64 Volta/CUDA-12; flags + setup options + the `STRATA_EXPERIMENTAL_SM60` gate
+  + the published IQ3_S shard names all re-verified against both trees).
+  **Aged only 4 d — under the 7-day floor** (deliberate; see the policy note).
+  CHANGELOG 0.5.8.
+- [x] **Upstream's 0.2.16 folder move handled** — the venv, `serve/server.py`,
+  `tools/`, `strata-*.json`, `data/` and the compiled `engine-cuda12/` all move
+  under `/opt/strata/terminal/` at 0.2.23; all three scripts now resolve both
+  layouts, plus the rollback `STRATA_COMMIT` override is actually forwarded into
+  the CT (it never crossed `pct exec` before). CHANGELOG 0.5.8.
+- [ ] **Deploy 0.2.23 + record before/after bench** — on prox01:
+  `cd /root/git/hlh-ai-engine-strata && git pull && ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
+  (~10–40 min engine compile, pack from the SSD shards, no model download).
+  ⚠ **As the datasets stand this aborts at [3/7]**: `/strata-models` and
+  `/srv/ai/models/IQ3_S` hold the **abliterated** pair
+  (`Qwen3.8-Flash-Next-GSQ-RCO-abliterated-IQ3_S-…`), and Strata resolves
+  `--gguf-dir` by the exact *published* name, so a redeploy wants
+  `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf` on the HDD. It
+  refuses to purge, so the running box keeps its shards — then get back to the
+  fine-tune with `/srv/ai/models/strata-switch-model.sh --to iq3_s_abliterated`
+  (v1.2.0 knows the terminal/ layout), or seed the published pair first.
+  After it is up: `/health` (`images: true`), one real picture through
+  `/v1/chat/completions`, the 0.5.4 bench ladder, expert hit rate — deltas here.
+  Rollback if 0.2.23 misbehaves: `STRATA_COMMIT=0bdcef4682c5371f7bcf130c41791c7849d78205 ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
+
 ## Active (V100 LXC 115 Strata sm_70) — nuke/rebuild on Strata 0.2.11 (engine 0.1.57)
 
 - [x] **Pin bumped 0.1.43 -> 0.2.11 (`0bdcef468`, engine 0.1.57)** — first bump

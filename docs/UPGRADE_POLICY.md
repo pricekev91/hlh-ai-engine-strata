@@ -23,7 +23,8 @@ annotation names the exact source commit for every package — including the
 mid-merge or between engine builds: untested glue.
 
 Pin the commit named in the tag annotation for the Qwen engine packages
-(verified per release; e.g. v0.2.11 → `0bdcef4682c5371f7bcf130c41791c7849d78205`).
+(verified per release; e.g. v0.2.23 → `4560d03793482ef367294cfbd86a4df8d5679e72`,
+the commit the annotated tag object `3cc9d598` points at).
 
 ## Scoped-review checklist (mandatory before every pin bump)
 
@@ -41,7 +42,14 @@ Reading 3,000 commits is not a review. Scope it to what this deployment uses:
    `setup.sh` invocation flags.
 4. **Build gate unchanged**: `STRATA_EXPERIMENTAL_SM60` still present in
    CMakeLists and still required for cc 7.0; CUDA 12.x still supported.
-5. Anything unresolved in Volta paths → **fall back one tag** and re-run.
+5. **Install-layout re-check** — does the candidate move where `setup` writes?
+   0.2.16 moved the venv, `serve/`, `tools/`, the run configs, the logs,
+   `models/ packs/ mtp/` and the compiled `engine-cuda12/` into `terminal/`
+   inside the clone. Diff both trees for every path these scripts hard-code
+   (`serve/server.py`, `.venv/bin/python`, `strata-*.json`, `data/`,
+   `tools/iq_pack.py`): a flags-only review misses a layout move, and a layout
+   move leaves a deployed unit pointing at a file that no longer exists.
+6. Anything unresolved in Volta paths → **fall back one tag** and re-run.
 
 Record the review result in the CHANGELOG entry for the bump.
 
@@ -61,16 +69,27 @@ Record the review result in the CHANGELOG entry for the bump.
 STRATA_COMMIT=<previous-pin> ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes
 ```
 
-Current rollback pin: `7695859aa13afb248bdb4d36f9b2e95707db079d` (0.1.43).
-Previous: `fb58e0dbc8399662c0e47c76578c6e878b14f6cf` (0.1.x, pre-0.1.43).
+Current rollback pin: `0bdcef4682c5371f7bcf130c41791c7849d78205` (0.2.11, engine 0.1.57).
+Previous: `7695859aa13afb248bdb4d36f9b2e95707db079d` (0.1.43).
+
+Since 0.5.8 the deploy forwards `STRATA_COMMIT` / `STRATA_VERSION` into the LXC
+(`pct exec … -- env …`); before that the override died on the host, because
+`pct exec` passes no environment through, and every "rollback" actually rebuilt
+at the script's own default. `[7/7]` now prints what the checkout really is.
 
 ## Pin history
 
 | Repo version | Strata pin | Engine | Tag date | Aged | Review |
 |---|---|---|---|---|---|
+| 0.5.8 | `4560d0379` (0.2.23) | 0.1.70 (in-repo) | 2026-11-27 | 4 d ⚠ | PASS — CHANGELOG 0.5.8 |
 | 0.5.5 | `0bdcef468` (0.2.11) | 0.1.57 | 2026-11-05 | 7 d | PASS — CHANGELOG 0.5.5 |
 | 0.4.2 | `7695859` (0.1.43) | 0.1.43 | 2026-10-11 | — | manual (pre-policy) |
 | ≤0.4.1 | `fb58e0d` (0.1.41) | 0.1.41 | — | — | manual (pre-policy) |
+
+⚠ 0.5.8 pins 0.2.23 at 4 days old, under the 7-day floor — a deliberate
+exception taken for the cc 7.0 prefill/sizing work, not a policy change. The
+policy-strict pick that week was `v0.2.21.1` (2026-11-24, 7 d). The deploy gate
+still has to pass; if it does not, the rollback row above is the answer.
 
 ## Versioning note
 

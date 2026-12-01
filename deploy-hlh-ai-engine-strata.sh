@@ -455,13 +455,26 @@ if pct status "${LXC_ID}" >/dev/null 2>&1; then
 	SNAP_DIR="${MODEL_HOST_DIR}/strata/pre-rebuild-$(date +%Y%m%d-%H%M%S)"
 	echo "[2/7] Snapshotting /opt/strata tuning -> ${SNAP_DIR} ..."
 	mkdir -p "$SNAP_DIR"
-	pct exec "${LXC_ID}" -- tar czf /root/strata-tuning-snap.tgz -C /opt/strata data 2>/dev/null \
+	# Strata 0.2.16 moved what setup writes - data/ (learned profile, draft vocab,
+	# fingerprints), the run configs and the logs - into /opt/strata/terminal/; a container
+	# on an earlier pin keeps them at the clone root. Snapshot whichever this CT has, always
+	# landing them as ${SNAP_DIR}/data/ + ${SNAP_DIR}/strata-*.json, so the bootstrap's
+	# restore step reads one shape either way.
+	SNAP_DATA_SRC="/opt/strata/data"
+	SNAP_CFG_SRC="/opt/strata"
+	if pct exec "${LXC_ID}" -- test -f /opt/strata/terminal/setup.py 2>/dev/null; then
+		SNAP_DATA_SRC="/opt/strata/terminal/data"
+		SNAP_CFG_SRC="/opt/strata/terminal"
+		echo "  layout: 0.2.16+ (state in /opt/strata/terminal)"
+	fi
+	pct exec "${LXC_ID}" -- tar czf /root/strata-tuning-snap.tgz -C "$(dirname "$SNAP_DATA_SRC")" data 2>/dev/null \
 		&& pct pull "${LXC_ID}" /root/strata-tuning-snap.tgz "${SNAP_DIR}/strata-data.tgz" 2>/dev/null \
 		&& tar xzf "${SNAP_DIR}/strata-data.tgz" -C "$SNAP_DIR" && rm -f "${SNAP_DIR}/strata-data.tgz" \
 		&& echo "  expert profile saved: $(ls "$SNAP_DIR"/data/expert-profile.bin 2>/dev/null || echo MISSING)" \
-		|| echo "  WARNING: no /opt/strata/data snapshot (engine will re-learn the profile from cold)" >&2
+		|| echo "  WARNING: no ${SNAP_DATA_SRC} snapshot (engine will re-learn the profile from cold)" >&2
 	for _f in strata-iq3_s.json strata-iq3_xxs.json; do
-		pct pull "${LXC_ID}" "/opt/strata/${_f}" "${SNAP_DIR}/${_f}" 2>/dev/null || true
+		pct pull "${LXC_ID}" "${SNAP_CFG_SRC}/${_f}" "${SNAP_DIR}/${_f}" 2>/dev/null \
+			|| pct pull "${LXC_ID}" "/opt/strata/${_f}" "${SNAP_DIR}/${_f}" 2>/dev/null || true
 	done
 	pct pull "${LXC_ID}" /etc/systemd/system/strata.service "${SNAP_DIR}/strata.service" 2>/dev/null || true
 	echo "  snapshot: $(du -sh "$SNAP_DIR" 2>/dev/null | awk '{print $1}') in ${SNAP_DIR}"
@@ -524,7 +537,15 @@ else
 		elif [ -s "${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}" ]; then
 			_src="${MODEL_HOST_DIR}/${MODEL_QUANT}/${_f}"
 		else
+			# A fine-tune variant on the SSD (e.g. the abliterated pair this CT has run
+			# since 2026-10-23) matches no published-name pattern, so the purge is
+			# refused - correctly, but cryptically. Name what IS there and the way back.
+			_FOUND="$(find "${MODEL_SSD_HOST_DIR}" "${MODEL_HOST_DIR}/${MODEL_QUANT}" "${MODEL_HOST_DIR}" -maxdepth 1 -name 'Qwen3.8-Flash-Next-*-of-00002.gguf' 2>/dev/null | sed 's|.*/||' | sort -u | head -4 | tr '\n' ' ' || true)"
 			echo "ERROR: ${_f} is not on the HDD under ${MODEL_HOST_DIR} - refusing to purge ${MODEL_SSD_HOST_DIR}" >&2
+			[ -n "${_FOUND// /}" ] && echo "       pairs on disk instead: ${_FOUND}" >&2
+			echo "       Strata resolves --gguf-dir by the EXACT published name, so a variant pair cannot stand in for ${MODEL_QUANT}." >&2
+			echo "       Either seed the published ${MODEL_QUANT} pair on the HDD, or finish the rebuild on ${MODEL_QUANT} and" >&2
+			echo "       then switch: ${MODEL_HOST_DIR}/strata-switch-model.sh --to <tag> (it re-seeds the SSD from the HDD copy of that tag)." >&2
 			exit 1
 		fi
 		SRC_PATHS+=("$_src")
@@ -649,7 +670,17 @@ else
 		BOOT_ARGS+=(--allowed-hosts "$ALLOWED_HOSTS")
 		echo "      + allowed_hosts: ${ALLOWED_HOSTS} (otherwise the FQDN 403s while the IP works)."
 	fi
-	pct exec "${LXC_ID}" -- bash /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh "${BOOT_ARGS[@]}"
+	# The Strata pin lives in the bootstrap script's defaults. An override given on the
+	# host does NOT cross the pct exec boundary (pct exec passes no environment through),
+	# so the documented rollback - STRATA_COMMIT=<previous pin> ./deploy-...sh - would
+	# silently rebuild at the script's default. Forward the two pins by name.
+	BOOT_ENV=()
+	if [ -n "${STRATA_COMMIT:-}" ]; then BOOT_ENV+=(STRATA_COMMIT="$STRATA_COMMIT"); fi
+	if [ -n "${STRATA_VERSION:-}" ]; then BOOT_ENV+=(STRATA_VERSION="$STRATA_VERSION"); fi
+	if [ ${#BOOT_ENV[@]} -gt 0 ]; then
+		echo "      + pin override: ${BOOT_ENV[*]} (the script default is otherwise untouched)."
+	fi
+	pct exec "${LXC_ID}" -- env ${BOOT_ENV[@]+"${BOOT_ENV[@]}"} bash /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh "${BOOT_ARGS[@]}"
 fi
 
 # --- 7/7 Verify + summary ---
@@ -659,6 +690,10 @@ if [[ "$NO_BOOTSTRAP" != "true" ]]; then
 		echo "ERROR: strata.service not active after bootstrap - check: pct exec ${LXC_ID} -- journalctl -u strata -n 100" >&2
 		exit 1
 	}
+	# Say what actually got built: the checkout is what matters, not what the script wanted.
+	_STRATA_DESC="$(pct exec "${LXC_ID}" -- git -C /opt/strata describe --tags 2>/dev/null || true)"
+	_STRATA_SHA="$(pct exec "${LXC_ID}" -- git -C /opt/strata log -1 --format=%h 2>/dev/null || true)"
+	echo "  Strata build      : ${_STRATA_DESC:-unknown} (${_STRATA_SHA:-?})${STRATA_VERSION:+ - override requested: ${STRATA_VERSION} ${STRATA_COMMIT:-}}"
 	# IQ2_XS loads ~35.5 GB of experts into RAM + VRAM at start: 1-3 min, longer the first time.
 	if pct exec "${LXC_ID}" -- curl -fsS -m 5 http://127.0.0.1:80/health >/dev/null 2>&1; then
 		echo "  /health OK"
@@ -675,7 +710,7 @@ if [[ "$NO_BOOTSTRAP" != "true" ]]; then
 			'')
 				echo "WARNING: could not read /health to confirm the image encoder - check: curl -s http://127.0.0.1:80/health" >&2 ;;
 			*)
-				echo "WARNING: --vision ${VISION_MODE} but /health does not report images=true - images will be refused. Check the encoder start in /opt/strata/strata-*.log (VRAM: the GPU encoder wants ~1.2 GB beside the 128K KV)." >&2 ;;
+				echo "WARNING: --vision ${VISION_MODE} but /health does not report images=true - images will be refused. Check the encoder start in /opt/strata/terminal/strata-*.log (pre-0.2.16: /opt/strata/strata-*.log; VRAM: the GPU encoder wants ~1.2 GB beside the 128K KV)." >&2 ;;
 		esac
 	fi
 	# Host gate: the rebinding guard 403s any Host: it does not know, and the CT's
@@ -689,7 +724,7 @@ if [[ "$NO_BOOTSTRAP" != "true" ]]; then
 			_code="$(pct exec "${LXC_ID}" -- curl -s -o /dev/null -w '%{http_code}' -m 5 -H "Host: $_h" http://127.0.0.1:80/health 2>/dev/null || echo 000)"
 			case "$_code" in
 				*200*) echo "  Host OK       : $_h accepted (HTTP 200)" ;;
-				*) echo "WARNING: Host: $_h -> HTTP ${_code:-000} - Strata's DNS-rebinding guard is refusing it. Check allowed_hosts: pct exec ${LXC_ID} -- cat /opt/strata/strata-*.json" >&2 ;;
+				*) echo "WARNING: Host: $_h -> HTTP ${_code:-000} - Strata's DNS-rebinding guard is refusing it. Check allowed_hosts: pct exec ${LXC_ID} -- sh -c 'cat /opt/strata/terminal/strata-*.json /opt/strata/strata-*.json'" >&2 ;;
 			esac
 		done
 	fi
@@ -703,8 +738,8 @@ if [ -n "$ALLOWED_HOSTS" ]; then
 fi
 echo "  Model shards (SSD)  : ${MODEL_SSD_HOST_DIR} (${SSD_DATASET}) <-> ${MODEL_SSD_LXC_DIR} (LXC)"
 echo "  Model packs         : ${MODEL_HOST_DIR}/strata (host) <-> ${MODEL_LXC_DIR}/strata (LXC) on ${POOL}"
-echo "  Image encoder       : vision ${VISION_MODE} (mmproj-Qwen3.8-Flash-Next-BF16.gguf in ${MODEL_LXC_DIR}/strata/models, helper /opt/strata/engine-cuda12/strata-vision)"
-echo "  Strata source       : /opt/strata (pinned commit; engine in /opt/strata/engine-cuda12 - setup.py names the dir after the CUDA toolkit, and sm_70 requires 12.x)"
+echo "  Image encoder       : vision ${VISION_MODE} (mmproj-Qwen3.8-Flash-Next-BF16.gguf in ${MODEL_LXC_DIR}/strata/models, helper /opt/strata/terminal/engine-cuda12/strata-vision - pre-0.2.16 pins: /opt/strata/engine-cuda12)"
+echo "  Strata source       : /opt/strata (pinned commit). From 0.2.16 setup keeps its venv, run configs, logs and the compiled engine-cuda12 under /opt/strata/terminal; engine/ at the root is the engine source. setup.py names the engine dir after the CUDA toolkit, and sm_70 requires 12.x"
 echo "  V100 freed from     : LXC ${EGPU_LXC_ID} (hlh-ai-engine-egpu, stopped, onboot 0, config intact)"
 echo "  Host driver pinned  : $NVIDIA_DRIVER_VERSION_SHORT (branch $DRIVER_BRANCH) CUDA $CUDA_MAJOR Volta V100 32GB sm70"
 echo "  Shell into the CT   : ssh root@${LXC_IP_CONFIG%%/*} (root password + PermitRootLogin yes) - or pct exec ${LXC_ID} from prox01"

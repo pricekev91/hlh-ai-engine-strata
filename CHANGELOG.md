@@ -8,6 +8,105 @@ This repo's version line is independent of the Strata engine pin (see
 [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) § Versioning note); the pin is
 recorded in each release entry.
 
+## [0.5.8] - 2026-12-01
+
+### Changed — engine pin 0.2.11 → **0.2.23** (in-repo engine 0.1.70), second bump under the upgrade policy
+
+- **`STRATA_COMMIT` pinned to `4560d03793482ef367294cfbd86a4df8d5679e72`**
+  (`v0.2.23`, annotated tag object `3cc9d598`, tagged **2026-11-27** — the newest
+  upstream release at the time of this bump). `STRATA_VERSION` default is now
+  `0.2.23`; the engine this builds from source is **0.1.70**
+  (`engine/CMakeLists.txt:13 project(strata VERSION 0.1.70)`), up from 0.1.57.
+- **Aged only 4 d at the bump, below the policy's 7-day floor** (0.2.23 reaches
+  7 d on 2026-12-04). The policy-strict pick was `v0.2.21.1` (2026-11-24, exactly
+  7 d); 0.2.23 was taken deliberately for the cc 7.0 prefill work, and the deploy
+  gate (bench ladder + `/health` + one real image) is what decides. **Rollback is
+  one command** and lands on the previous pin, `0bdcef468` (0.2.11, engine 0.1.57).
+- **Scoped review 0.2.11 → 0.2.23: PASS** (checklist `docs/UPGRADE_POLICY.md`,
+  3,234 commits between the pins; 542 hit the risk-area filter, 64 are
+  Volta/Pascal/CUDA-12-specific). Verified against the extracted trees of both
+  pins, not against the release notes:
+  - **Serve flags re-grep — PASS.** Every flag this deployment writes into
+    `strata-iq3_s.json` is still in the candidate tree: `--prefill --kv-grow
+    --adapt-async --expert-profile --expert-profile-save
+    --expert-profile-save-every --pool-workers --lookup-chain --prompt-cache-tail
+    --conversation-cache-mib --ple-gguf --resident-experts --vram-reserve-mib
+    --spec-min-p --max-context --vision`.
+  - **`setup.sh` options — PASS.** All 15 the bootstrap passes are still
+    accepted (`--setup --family --model --context --kv --vision --gpu --port
+    --host --data-dir --low-ram --no-start --yes --gguf-dir --vision-tokens`);
+    root `setup.sh` is now a launcher that execs `terminal/setup.py "$@"`.
+  - **Build gate unchanged — PASS.** `STRATA_EXPERIMENTAL_SM60` is still the
+    Volta/Pascal door and is still required for cc 7.0: `engine/CMakeLists.txt:795`
+    and `terminal/setup.py:2106-2145` (`sm_70_admitted()` returns on
+    `STRATA_EXPERIMENTAL_SM60=1`, same wording as 0.2.11). CUDA 12.x source build
+    unchanged, so CUDA 12.8 + userspace 580.65.06 stay.
+  - **Model identity — PASS.** `--model IQ3_S` under `--family qwen` still
+    resolves to `ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF` and the same two
+    published shard names (`Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`,
+    `terminal/setup.py:413-436`), and `gguf_dir_shards` still consumes a local
+    split pair, so the `--gguf-dir /srv/ssd-models` no-download path is intact.
+  - **Drafting — no change for this family.** DFlash 2 replaces DSpark for the
+    *Inkling* family only (the `dflash2` file key exists just there,
+    `terminal/setup.py:901`); `auto_drafter()` (0.2.16 P14) answers `None` when
+    the MTP layer is already on disk, so the Qwen pack keeps the ~5 GB MTP draft
+    layer and `--lookup-chain 2` behaves as before.
+  - **Volta-relevant content in the range (why the 4-day-old tag is worth it):**
+    a bare `--prefill auto` takes the 32768 chunk ceiling on cc 7.0 single cards,
+    model sizing now says "fits / may run slower" instead of "too big" for a
+    V100 32 GB with 31 GB RAM, `moe_iq4_w4a8` device code compiles for sm_60..75
+    again, `qsa_select` dropped `__match_any_sync` below sm_70, and the
+    `tools/vision --tower auto` rules were reworked for the low-cc classes.
+- **LXC 115 is NOT rebuilt by this change** — the IaC moves to 0.2.23, the live CT
+  still serves 0.2.11 (`0bdcef46`) until the deploy below is run.
+
+### Fixed (upstream 0.2.16 layout move — without this the 0.2.23 deploy starts nothing)
+
+At 0.2.16 upstream moved the Terminal, **and everything `setup` writes**, into
+`terminal/` inside the clone: `setup.sh` execs `terminal/setup.py`, and
+`setup.py::move_over_old_layout()` renames a pre-0.2.16 clone's state into
+`terminal/` on its first run — `strata-*.json` run configs, `strata-*.log`,
+`models/ packs/ mtp/`, the compiled `engine-cuda12/` — while `setup.sh` moves
+`.venv` before Python even starts. `engine/` at the clone root is now the
+engine's **source**. Both trees were diffed pin-to-pin to confirm this:
+`serve/server.py`, `setup.py` and `tools/iq_pack.py` exist at the root at
+`0bdcef46` and only under `terminal/` at `4560d037`.
+
+Every path in the scripts that had the old layout baked in now resolves both:
+
+- `configure-…sh`: new `app_dir() / venv_python() / serve_py() / engine_dirs() /
+  data_dir()` helpers, resolved **at the point of use** (right after a checkout
+  the old root `.venv` is still there and the configs have not moved yet). They
+  feed the tuning-flag patch, the vision helper search, the `data/` profile
+  restore, `WorkingDirectory=`, the `ExecStart=` python + `serve/server.py`, and
+  the config-JSON lookup (app dir first, clone root second).
+- `strata-switch-model.sh` **v1.2.0**: detects the layout once in the CT
+  (`ct test -f /opt/strata/terminal/setup.py`, read-only so `--dry-run` is safe),
+  then uses it for the pack builds (`cd $APP_DIR && .venv/bin/python
+  tools/iq_pack.py`), for where the new `strata-<tag>.json` is written and
+  pointed at from the unit, and for the engine-log hint.
+- `deploy-…sh`: the pre-rebuild snapshot takes `data/` and the run configs from
+  whichever directory this CT actually has, always landing them as
+  `pre-rebuild-*/data/` + `pre-rebuild-*/strata-*.json` so the bootstrap's
+  restore step reads one shape either way; the warning/summary paths now name
+  `/opt/strata/terminal/…`.
+
+### Fixed (rollback path was a no-op — `STRATA_COMMIT` never reached the container)
+
+`docs/UPGRADE_POLICY.md` and `10_ACTIVE.md` both advertise
+`STRATA_COMMIT=<previous-pin> ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`,
+but `pct exec` passes no environment into the CT: the override died on the host
+and the container rebuilt at the script's own default. The deploy now forwards
+`STRATA_COMMIT` / `STRATA_VERSION` by name (`pct exec … -- env …`) and prints
+what it forwarded, and `[7/7]` reports what the checkout **actually** is
+(`git -C /opt/strata describe --tags`) instead of trusting the pin text.
+
+### Docs
+
+`README.md` engine row + `[6/7]` step + pinned-externals list, and
+`docs/UPGRADE_POLICY.md` (rollback pin, pin history, the 4-day deviation and the
+env-forwarding fix) follow the new pin.
+
 ## [0.5.7] - 2026-11-12
 
 ### Added (switcher v1.1.0) — numbered interactive menu

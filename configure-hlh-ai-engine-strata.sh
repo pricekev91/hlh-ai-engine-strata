@@ -72,24 +72,39 @@ EOF
 # --- PINNED VERSIONS (V100 Volta cc 7.0) ---
 # R580 580.65.06 = last driver supporting Volta (host kernel driver, installed via .run --dkms).
 # CUDA 12.8 = final toolkit with sm_70 (CUDA 13 dropped sm_60/sm_70; Strata needs CUDA 12.x).
-# Strata: v0.2.11 (engine 0.1.57) - chosen by the 7-day tag policy (docs/UPGRADE_POLICY.md;
-# scoped review of 0.1.43 -> 0.2.11 PASS: all serve flags intact, sm_70 path unchanged).
+# Strata: v0.2.23 (in-repo engine 0.1.70, tagged 2026-11-27) - the newest upstream release
+# at the time of this bump. Scoped review 0.2.11 -> 0.2.23 PASS (docs/UPGRADE_POLICY.md,
+# recorded in CHANGELOG 0.5.8): every serve flag this config uses is still there, the
+# setup.sh options are unchanged, and the sm_70 build gate (STRATA_EXPERIMENTAL_SM60) is
+# still required and still admits cc 7.0. AGED only 4 d at the bump, under the policy's
+# 7-day floor - the policy-strict pick was v0.2.21.1; the deploy bench decides.
+# The one breaking change for this CT is upstream's 0.2.16 folder move: setup.sh now runs
+# terminal/setup.py and everything setup writes - .venv, strata-*.json, strata-*.log,
+# models/ packs/ mtp/ and the compiled engine-cuda12/ - lives under terminal/ (setup.py's
+# move_over_old_layout() relocates a pre-0.2.16 clone's state on its first run). The
+# app_dir()/venv_python()/serve_py() helpers below resolve both layouts, so a 0.2.11
+# container upgraded in place still gets a working unit either way.
 # The sm_70 experimental path is unchanged (STRATA_EXPERIMENTAL_SM60=1, CUDA 12.x source
-# build; the CMake gate base < 75 still requires the flag). This bump lands upstream's
-# community Volta/Pascal perf-PR group (35 commits, engine 0.1.46), the V100 card-admission
-# fix, and cuda12 packages that now ship sm_60/61/70 (#3503).
+# build; the CMake gate base < 75 still requires the flag). What this bump buys on Volta:
+# engine 0.1.57 -> 0.1.70 (the 0.1.58-0.1.60 tuned-drafter/prefill rounds and everything
+# since), a larger --prefill auto chunk ceiling for cc 7.0 single cards, the "fits / may
+# run slower" sizing label for a V100 32 GB, sm_60..75 kernel-compile fixes and the QSA
+# select path without __match_any_sync below sm_70.
+# The Qwen family keeps the MTP draft layer; DFlash 2 (the new default drafter of the
+# Inkling family) is not wired into qwen configs, so --lookup-chain behaves as before.
 # CAVEAT (unchanged since 0.1.42): two NVIDIA defaults change answers slightly -
 # STRATA_ROUTE_TAIL_SKIP=7 (skip experts ranked 7th+ in every window of a miss) and the
 # measured PCIe share. Set STRATA_ROUTE_TAIL_SKIP=0 and STRATA_PCIE_FRAC_DEFAULT=old in
 # the unit's Environment= lines to get old-identical answers at the cost of the speed.
-# Rollback pin: 7695859aa13afb248bdb4d36f9b2e95707db079d (0.1.43) - CHANGELOG 0.5.5.
+# Rollback pin: 0bdcef4682c5371f7bcf130c41791c7849d78205 (0.2.11, engine 0.1.57) - CHANGELOG 0.5.5.
+# Before that: 7695859aa13afb248bdb4d36f9b2e95707db079d (0.1.43).
 CUDA_VERSION="${CUDA_VERSION:-12.8.0-1}"
 CUDA_MAJOR="${CUDA_MAJOR:-12.8}"
 NVIDIA_DRIVER_VERSION="${NVIDIA_DRIVER_VERSION:-580.65.06}"
 DRIVER_BRANCH="${DRIVER_BRANCH:-580}"
 STRATA_REPO="https://github.com/Niko1221/Strata.git"
-STRATA_VERSION="${STRATA_VERSION:-0.2.11}"
-STRATA_COMMIT="${STRATA_COMMIT:-0bdcef4682c5371f7bcf130c41791c7849d78205}"   # 0.2.11 (engine 0.1.57)
+STRATA_VERSION="${STRATA_VERSION:-0.2.23}"
+STRATA_COMMIT="${STRATA_COMMIT:-4560d03793482ef367294cfbd86a4df8d5679e72}"   # v0.2.23 (in-repo engine 0.1.70, tagged 2026-11-27)
 STRATA_DIR="/opt/strata"
 STRATA_MODEL_DIR="/srv/ai/models/strata"
 MODEL_FAMILY="qwen"
@@ -424,6 +439,44 @@ SSHEOF
 		git -C "$STRATA_DIR" checkout -q "$STRATA_COMMIT"
 	fi
 	log "  Strata: $(git -C "$STRATA_DIR" describe --tags 2>/dev/null || echo "${STRATA_COMMIT:0:12}")"
+
+	# --- 0.2.16 install layout: terminal/ holds what setup writes ---
+	# Upstream moved the Terminal, and everything setup writes, into terminal/ at 0.2.16:
+	# setup.sh's own marker is terminal/setup.py, and setup.py's move_over_old_layout()
+	# renames a pre-0.2.16 clone's state into terminal/ on its first run - the run configs
+	# (strata-*.json), logs, models/ packs/ mtp/, the compiled engine-cuda12/ - while
+	# setup.sh moves .venv before Python even starts. engine/ at the clone root is now the
+	# engine's SOURCE. Resolve these at the point of use, not here: right after this
+	# checkout the old root .venv is still in place and the configs have not moved yet,
+	# so a 0.2.11 container upgrading to 0.2.23 has to be read after setup has run.
+	app_dir() {
+		if [ -f "$STRATA_DIR/terminal/setup.py" ]; then
+			printf '%s\n' "$STRATA_DIR/terminal"
+		else
+			printf '%s\n' "$STRATA_DIR"
+		fi
+	}
+	venv_python() {
+		local d; d="$(app_dir)"
+		if [ -x "$d/.venv/bin/python" ]; then
+			printf '%s\n' "$d/.venv/bin/python"
+		else
+			printf '%s\n' "$STRATA_DIR/.venv/bin/python"   # pre-0.2.16 layout, or a move that failed
+		fi
+	}
+	serve_py() {
+		local d; d="$(app_dir)"
+		if [ -f "$d/serve/server.py" ]; then
+			printf '%s\n' "$d/serve/server.py"
+		else
+			printf '%s\n' "$STRATA_DIR/serve/server.py"
+		fi
+	}
+	engine_dirs() {   # the compiled engine folder (engine-cuda12 for CUDA 12 / sm_70), both layouts
+		local d; d="$(app_dir)"
+		printf '%s\n' "$d/engine-cuda12" "$STRATA_DIR/engine-cuda12" "$d/engine" "$STRATA_DIR/engine"
+	}
+	log "  Layout: $(app_dir) - $( [ -f "$STRATA_DIR/terminal/setup.py" ] && echo '0.2.16+ (terminal/)' || echo 'pre-0.2.16 (clone root)' )"
 	mkdir -p "$STRATA_MODEL_DIR"
 
 	# --- 4/6 Strata setup: build engine (sm_70 EXPERIMENTAL) + IQ3_S local install ---
@@ -484,22 +537,28 @@ SSHEOF
 
 	# --- 5/6 systemd unit ---
 	log "[5/6] Installing strata.service (port $STRATA_PORT)..."
-	# Config JSON written by setup: /opt/strata/strata-<family-tag><model>.json lowercased
-	# (the qwen family tag is empty: IQ2_XS -> strata-iq2_xs.json). Prefer the exact name,
-	# fall back to a case-insensitive content match (older checkouts named it differently);
-	# *.shared-settings.json (0.1.41+) is the server's chat settings, not a model config.
-	EXPECTED_CFG="$STRATA_DIR/strata-$(printf '%s' "$MODEL_NAME" | tr '[:upper:]' '[:lower:]').json"
+	# Config JSON written by setup: strata-<family-tag><model>.json lowercased (the qwen
+	# family tag is empty: IQ2_XS -> strata-iq2_xs.json), in the app dir - terminal/ from
+	# 0.2.16 on, the clone root before that. Prefer the exact name, fall back to a
+	# case-insensitive content match (older checkouts named it differently, and upstream's
+	# move_over_old_layout() is a rename that can fail across a mount and leave the config
+	# at the root); *.shared-settings.json (0.1.41+) is the server's chat settings, not a
+	# model config.
+	MODEL_CFG_NAME="strata-$(printf '%s' "$MODEL_NAME" | tr '[:upper:]' '[:lower:]').json"
 	CFG_JSON=""
-	if [ -f "$EXPECTED_CFG" ]; then
-		CFG_JSON="$EXPECTED_CFG"
-	else
-		for f in "$STRATA_DIR"/strata-*.json; do
-			[ -f "$f" ] || continue
-			case "$f" in *.shared-settings.json) continue ;; esac
-			if grep -qi "$MODEL_NAME" "$f" 2>/dev/null; then CFG_JSON="$f"; break; fi
+	for _d in "$(app_dir)" "$STRATA_DIR"; do
+		[ -f "$_d/$MODEL_CFG_NAME" ] && { CFG_JSON="$_d/$MODEL_CFG_NAME"; break; }
+	done
+	if [ -z "$CFG_JSON" ]; then
+		for _d in "$(app_dir)" "$STRATA_DIR"; do
+			for f in "$_d"/strata-*.json; do
+				[ -f "$f" ] || continue
+				case "$f" in *.shared-settings.json) continue ;; esac
+				if grep -qi "$MODEL_NAME" "$f" 2>/dev/null; then CFG_JSON="$f"; break 2; fi
+			done
 		done
 	fi
-	[ -n "$CFG_JSON" ] || fatal "no Strata config for ${MODEL_NAME} found in $STRATA_DIR (setup did not finish?)"
+	[ -n "$CFG_JSON" ] || fatal "no Strata config for ${MODEL_NAME} found in $(app_dir) or $STRATA_DIR (setup did not finish?)"
 	log "  Using config: $CFG_JSON"
 
 	# --- Phase 1+2 tuning flags (3phase-tunning.md) ---
@@ -532,7 +591,7 @@ SSHEOF
 	#                             8192: CT is 57 GB with ~29.3 pinned + runtime;
 	#                             8 GB would squeeze the expert page cache.
 	log "  Applying Phase 1+2 tuning flags to $CFG_JSON..."
-	"$STRATA_DIR/.venv/bin/python" - "$CFG_JSON" "$PROFILE_PATH" "$STRATA_ALLOWED_HOSTS" <<'PYEOF'
+	"$(venv_python)" - "$CFG_JSON" "$PROFILE_PATH" "$STRATA_ALLOWED_HOSTS" <<'PYEOF'
 import json, sys
 p, profile, hosts = sys.argv[1], sys.argv[2], sys.argv[3]
 cfg = json.load(open(p))
@@ -586,18 +645,19 @@ PYEOF
 	# A silent text-only fallback is what bit this board before: without the encoder
 	# every image request dies with "this server was started without the vision
 	# encoder". Both halves must exist - the mtmd helper binary AND the mmproj weights.
-	# The helper sits in engine-cuda12/ here, not engine/: setup.py's engine_dir()
-	# picks engine-cuda12 for the CUDA 12 toolkit, which is what sm_70 requires.
+	# The helper sits in engine-cuda12/, not engine/: setup.py's engine_dir() picks
+	# engine-cuda12 for the CUDA 12 toolkit, which is what sm_70 requires. From 0.2.16 that
+	# compiled folder is under terminal/ (engine/ at the clone root is the engine's source).
 	if [ "$STRATA_VISION" != "no" ]; then
-		VIS_EXE="$("$STRATA_DIR/.venv/bin/python" -c "import json,sys; print((json.load(open(sys.argv[1])).get('vision') or {}).get('exe',''))" "$CFG_JSON" 2>/dev/null || true)"
-		VIS_MMPROJ="$("$STRATA_DIR/.venv/bin/python" -c "import json,sys; print((json.load(open(sys.argv[1])).get('vision') or {}).get('mmproj',''))" "$CFG_JSON" 2>/dev/null || true)"
+		VIS_EXE="$("$(venv_python)" -c "import json,sys; print((json.load(open(sys.argv[1])).get('vision') or {}).get('exe',''))" "$CFG_JSON" 2>/dev/null || true)"
+		VIS_MMPROJ="$("$(venv_python)" -c "import json,sys; print((json.load(open(sys.argv[1])).get('vision') or {}).get('mmproj',''))" "$CFG_JSON" 2>/dev/null || true)"
 		if [ -z "$VIS_EXE" ] || [ ! -x "$VIS_EXE" ]; then
-			for _ve in "$STRATA_DIR/engine-cuda12/strata-vision" "$STRATA_DIR/engine/strata-vision"; do
-				if [ -x "$_ve" ]; then VIS_EXE="$_ve"; break; fi
+			for _ed in $(engine_dirs); do
+				if [ -x "$_ed/strata-vision" ]; then VIS_EXE="$_ed/strata-vision"; break; fi
 			done
 		fi
 		if [ -z "$VIS_EXE" ] || [ ! -x "$VIS_EXE" ]; then
-			fatal "vision=${STRATA_VISION} but no strata-vision helper in ${STRATA_DIR}/engine-cuda12 or ${STRATA_DIR}/engine - the image encoder build failed (see the setup log above)"
+			fatal "vision=${STRATA_VISION} but no strata-vision helper in $(engine_dirs | tr '\n' ' ') - the image encoder build failed (see the setup log above)"
 		fi
 		if [ -z "$VIS_MMPROJ" ] || [ ! -s "$VIS_MMPROJ" ]; then
 			fatal "vision=${STRATA_VISION} but the config's vision.mmproj is '${VIS_MMPROJ:-<unset>}' (not a file) - setup did not fetch ${MMPROJ_NAME} (0.9 GB) into ${STRATA_MODEL_DIR}/models"
@@ -612,9 +672,10 @@ PYEOF
 	# Seed it from the newest pre-rebuild snapshot (or leave it alone if the engine
 	# has already been writing to it - that copy is newer than any snapshot). The
 	# rest of data/ (draft vocabularies, gguf_fingerprints.json) still belongs on the
-	# rootfs where the engine looks for it. Format-safe across versions: STRP magic +
+	# rootfs where the engine looks for it - terminal/data/ from 0.2.16, the clone root
+	# before that. Format-safe across versions: STRP magic +
 	# version 1, and 0.1.43's read_expert_profile (src/core/expert_cache.cpp) reads 1.
-	mkdir -p "$PROFILE_DIR" "$STRATA_DIR/data"
+	mkdir -p "$PROFILE_DIR" "$(data_dir)"
 	LATEST_SNAP=""
 	for d in "$STRATA_MODEL_DIR"/pre-rebuild-*/data; do
 		[ -s "$d/expert-profile.bin" ] && LATEST_SNAP="$d"
@@ -625,7 +686,7 @@ PYEOF
 			&& log "  Seeded learned expert profile -> ${PROFILE_PATH} (from ${SNAP_NAME})"
 	fi
 	if [ -n "$LATEST_SNAP" ]; then
-		cp -a "$LATEST_SNAP"/. "$STRATA_DIR/data/" 2>/dev/null || true
+		cp -a "$LATEST_SNAP"/. "$(data_dir)/" 2>/dev/null || true
 	fi
 	if [ -s "$PROFILE_PATH" ]; then
 		log "  Expert profile: ${PROFILE_PATH} ($(du -h "$PROFILE_PATH" | awk '{print $1}')) - dataset-backed, survives a rebuild"
@@ -644,12 +705,12 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-WorkingDirectory=${STRATA_DIR}
+WorkingDirectory=$(app_dir)
 Environment=STRATA_EXPERIMENTAL_SM60=1
 Environment=PATH=/usr/local/cuda-${CUDA_MAJOR}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=LD_LIBRARY_PATH=/usr/local/cuda-${CUDA_MAJOR}/lib64
 LimitMEMLOCK=infinity
-ExecStart=${STRATA_DIR}/.venv/bin/python ${STRATA_DIR}/serve/server.py --engine strata --config ${CFG_JSON} --port ${STRATA_PORT}
+ExecStart=$(venv_python) $(serve_py) --engine strata --config ${CFG_JSON} --port ${STRATA_PORT}
 Restart=on-failure
 RestartSec=10
 User=root
@@ -729,7 +790,8 @@ UNITEOF
 	echo "  Model               : Qwen3.8-Flash-Next ${MODEL_NAME} (${STRATA_CONTEXT} ctx, ${STRATA_KV} KV, ${VISION_LABEL})"
 	echo "  Model shards        : ${GGUF_DIR} (SSD bind mp1, host rpool/strata-models) - no download"
 	echo "  Model packs         : ${STRATA_MODEL_DIR} (shared host mount, pack output)"
-	echo "  Engine              : ${STRATA_DIR}/engine-cuda12 (sm_70 EXPERIMENTAL, CUDA ${CUDA_MAJOR} - setup.py names the dir after the toolkit)"
+	echo "  Engine              : $(app_dir)/engine-cuda12 (sm_70 EXPERIMENTAL, CUDA ${CUDA_MAJOR} - setup.py names the dir after the toolkit; terminal/ from 0.2.16)"
+	echo "  Serve + venv        : $(serve_py) via $(venv_python)"
 	echo "  Service             : systemctl status strata / journalctl -u strata -f"
 	echo ""
 	echo "  Verify:"
