@@ -8,6 +8,40 @@ This repo's version line is independent of the Strata engine pin (see
 [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) § Versioning note); the pin is
 recorded in each release entry.
 
+## [0.5.10] - 2026-12-01
+
+### Fixed — the bootstrap died seeding the expert profile: `data_dir: command not found`
+
+The 0.2.16 layout helpers added in 0.5.8 (`app_dir`, `venv_python`, `serve_py`,
+`engine_dirs`) left out `data_dir`, which the profile-seeding block calls twice.
+Under `set -euo pipefail` the in-container bootstrap stopped in `[5/6]`, after
+the vision check and **before** `/etc/systemd/system/strata.service` was
+written:
+
+```
+/root/strata-bootstrap/configure-hlh-ai-engine-strata.sh: line 678: data_dir: command not found
+mkdir: cannot create directory '': No such file or directory
+```
+
+LXC 115 was left running with Strata installed and the pack built, but no
+service; the deploy stopped before `[7/7]`. `data_dir()` now returns
+`<app_dir>/data` — `/opt/strata/terminal/data` from 0.2.16, the clone root
+before that — matching the helpers beside it. No other helper was missing.
+
+Recovery without a rebuild: `git pull`, push the fixed script into the running
+container and re-run it with the deploy's arguments:
+
+```bash
+pct push 115 configure-hlh-ai-engine-strata.sh \
+  /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh --perms 0755
+pct exec 115 -- bash /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh \
+  --bootstrap-inside --model IQ3_S --vision gpu
+```
+
+The script's defaults for `--allowed-hosts` are the same as the deploy's. A
+normal deploy also works; it destroys and rebuilds 115 and reseeds the base
+pair as of 0.5.9.
+
 ## [0.5.9] - 2026-12-01
 
 ### Changed — every deploy restores the BASE pair: the SSD is always purged and reseeded

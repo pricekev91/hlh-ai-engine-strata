@@ -35,6 +35,16 @@ Active items in progress. These are the current focus areas.
   Fixed in **0.5.9** (wait for ZFS to report freed space + pre-purge projection
   + always reseed the base pair). Recovery is a plain re-run on 0.5.9: the
   dataset is empty, `avail` is 86.7 GiB.
+- [ ] **Second deploy attempt (0.5.9) died at [5/6]** — 2026-12-01. Strata setup
+  completed and the vision encoder was wired, then the bootstrap aborted at the
+  expert-profile seed with `data_dir: command not found` (the 0.5.8 layout
+  helpers omitted `data_dir`), before the systemd unit was written. LXC 115 is
+  still up with the engine + pack; fixed in **0.5.10**. Recover either by
+  re-running the deploy, or without a rebuild: `git pull`, `pct push 115
+  configure-hlh-ai-engine-strata.sh
+  /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh --perms 0755`, then
+  `pct exec 115 -- bash /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh
+  --bootstrap-inside --model IQ3_S --vision gpu`.
 
 ## Active (V100 LXC 115 Strata sm_70) — nuke/rebuild on Strata 0.2.11 (engine 0.1.57)
 

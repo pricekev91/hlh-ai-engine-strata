@@ -476,6 +476,9 @@ SSHEOF
 		local d; d="$(app_dir)"
 		printf '%s\n' "$d/engine-cuda12" "$STRATA_DIR/engine-cuda12" "$d/engine" "$STRATA_DIR/engine"
 	}
+	data_dir() {      # draft vocabularies, gguf fingerprints - terminal/data/ from 0.2.16
+		printf '%s\n' "$(app_dir)/data"
+	}
 	log "  Layout: $(app_dir) - $( [ -f "$STRATA_DIR/terminal/setup.py" ] && echo '0.2.16+ (terminal/)' || echo 'pre-0.2.16 (clone root)' )"
 	mkdir -p "$STRATA_MODEL_DIR"
 
