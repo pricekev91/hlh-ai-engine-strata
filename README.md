@@ -81,7 +81,7 @@ What `--vision gpu` adds to the bootstrap:
 - **Escape hatches**: `--vision-tokens N` shrinks what one picture becomes
   (setup default 1024 on gpu) if the encoder does not fit beside the 256 K KV;
   `--vision cpu` keeps every expert slot and pays ~3 s/picture at 300 tokens on
-  cores the `--pool-workers 13` expert pool also wants; `vram_elastic: true` +
+  cores the `--pool-workers 11` expert pool also wants; `vram_elastic: true` +
   `vision.elastic: true` loads the encoder on demand and drops it after
   `elastic_idle_s` (NVIDIA-only; upstream measured it on an AMD card only).
 

@@ -432,6 +432,40 @@ if ! lsmod | grep "nvidia" >/dev/null; then echo "ERROR: nvidia module not loade
 set +o pipefail; nvidia-smi -L 2>&1 | head -10 || { echo "ERROR: nvidia-smi failed"; exit 1; }; set -o pipefail
 nvidia-smi 2>&1 | head -20 || true
 
+# --- 0b/7 Huge pages for the expert arena (prox01 host, boot-time) ---
+# The engine maps its ~47 GB resident expert arena with MAP_HUGETLB (it requests
+# 23983 x 2 MiB pages at start). The pool must exist before anything fragments
+# memory: a runtime sysctl on a busy host gets HugePages_Total: 0 (validated
+# live 2026-12-02), so it goes on the kernel cmdline. With the arena on huge
+# pages the CT's normal RAM is only ~7-8 GB and the ZFS ARC can hold the mmap'd
+# PLE table (--ple-io mmap) - without it, arena reads run on 4 KiB pages and
+# the arena eats the page cache. systemd-boot host: /etc/kernel/cmdline +
+# proxmox-boot-tool refresh (NOT /etc/default/grub). Never aborts: the engine
+# runs without huge pages, just slower.
+echo "[0b/7] Huge pages for the expert arena..."
+HP_MIN=23983                      # the engine's own MAP_HUGETLB request (46.85 GiB)
+HP_TARGET=24576                   # 48 GiB, a round number with headroom
+HP_TOTAL=$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)
+HOST_MEM_GIB=$(awk '/^MemTotal:/{print int($2/1048576)}' /proc/meminfo)
+if [ "$HP_TOTAL" -ge "$HP_MIN" ]; then
+	echo "  HugePages_Total=$HP_TOTAL - pool already live."
+elif [ "$HOST_MEM_GIB" -lt 60 ]; then
+	echo "  WARNING: host has ${HOST_MEM_GIB} GiB RAM, too small to reserve 48 GiB of huge pages." >&2
+	echo "  The arena will run on 4 KiB pages. Consider STRATA_ARENA_THP=1 in the CT instead." >&2
+else
+	if grep -q "hugepages=" /etc/kernel/cmdline 2>/dev/null; then
+		echo "  /etc/kernel/cmdline already has hugepages= but HugePages_Total=$HP_TOTAL." >&2
+		echo "  WARNING: prox01 needs a reboot to pick them up." >&2
+	else
+		cp /etc/kernel/cmdline "/etc/kernel/cmdline.bak.$(date +%F)"
+		sed -i 's/$/ hugepages=24576 default_hugepagesz=2M hugepagesz=2M/' /etc/kernel/cmdline
+		proxmox-boot-tool refresh 2>&1 | tail -n 2
+		echo "  Staged hugepages=24576 in /etc/kernel/cmdline (backup kept)."
+		echo "  WARNING: prox01 must REBOOT for the pool to exist - then confirm:"
+		echo "    grep HugePages_Total /proc/meminfo   -> 24576"
+	fi
+fi
+
 # --- 1/7 Template ---
 echo "[1/7] Ensuring LXC template ($TEMPLATE_FILE)..."
 # NOTE: PVE 9.2 stores local vztmpl archives under /var/lib/vz/template/cache/ (the

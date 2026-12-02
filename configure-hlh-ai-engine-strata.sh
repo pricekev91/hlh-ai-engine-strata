@@ -580,10 +580,26 @@ SSHEOF
 	#                             QUIT and every 10 min between requests, then
 	#                             pre-filled at start via the existing --expert-profile
 	# Phase 2:
-	#   --pool-workers 13         CPU expert pool: one worker per physical core +
-	#                             host thread; 24-thread CT (12 physical cores)
-	#                             since 2026-10-22 (was 8+host=10 on the 12-core
-	#                             allocation, which only exposed 9 physical cores)
+	#   --pool-workers 11         CPU expert pool: one worker per physical core +
+	#                             host thread; 24-thread CT (12 physical cores).
+	#                             13 oversubscribed: the engine pinned 11 workers +
+	#                             host on the 12 physical cores and left 2 workers
+	#                             unpinned sharing cores ("Two workers on one core
+	#                             share its memory bandwidth and slow each other
+	#                             down. Recommended: --pool-workers 11", 0.1.69).
+	#                             History: 8+host=10 on the old 12-core allocation,
+	#                             13 from 2026-10-22, back to 11 on 2026-12-02.
+	#   --ple-io mmap             the PLE n-gram table (28.8 GB, 320M rows x 90 B)
+	#                             in shard 2. "direct" (unbuffered 4 KiB O_DIRECT
+	#                             reads) measures 570 rows/s ~ 2 MB/s on rpool's
+	#                             DRAM-less AirDisk NVMe; a 60k prompt then spends
+	#                             minutes reading layer 1. mmap makes one 128 KiB
+	#                             ZFS block fault serve ~1,420 rows, and upstream
+	#                             measured mmap 40-100x faster on DRAM-less drives
+	#                             (#2040 warns it is slower on SATA). Safe now the
+	#                             46.8 GB expert arena lives on 2 MB huge pages
+	#                             (deploy stages that on prox01) and the ZFS ARC
+	#                             can hold the table pages.
 	#   --lookup-chain 2          after MTP drafts, add up to 2 prompt-lookup
 	#                             drafts; window grows to 8 where repeats are likely
 	#   --prompt-cache-tail       one extra checkpoint near the prompt's end
@@ -615,7 +631,8 @@ set_pair("--expert-profile", profile)
 set_pair("--adapt-async", "1")
 set_pair("--expert-profile-save", profile)
 set_pair("--expert-profile-save-every", "10")
-set_pair("--pool-workers", "13")
+set_pair("--pool-workers", "11")
+set_pair("--ple-io", "mmap")
 set_pair("--lookup-chain", "2")
 if "--prompt-cache-tail" not in a:
     a.append("--prompt-cache-tail")

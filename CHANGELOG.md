@@ -8,6 +8,39 @@ This repo's version line is independent of the Strata engine pin (see
 [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) § Versioning note); the pin is
 recorded in each release entry.
 
+## [0.5.11] - 2026-12-02
+
+### Added — boot-time huge pages on prox01 (deploy `[0b/7]`) + arena/PLE speed fixes
+
+Diagnosing cold-prefill (60k prompt: 120 tok/s, 500+ s TTFT) and long-context
+decode (33 tok/s at 21k context) off the live engine log found three fixable
+causes; two are config flags, one is host-level:
+
+- **Expert arena on 2 MB huge pages.** The engine requests exactly 23983 x 2
+  MiB pages with `MAP_HUGETLB`; the pool did not exist (`vm.nr_hugepages=0`,
+  and a runtime sysctl on a busy 61 GB host gets `HugePages_Total: 0` -
+  validated live). The deploy now stages `hugepages=24576 default_hugepagesz=2M
+  hugepagesz=2M` into **`/etc/kernel/cmdline`** (this host is systemd-boot:
+  `/etc/default/grub` is dead config) + `proxmox-boot-tool refresh`, warns
+  that a prox01 reboot is pending, and skips with a warning under 60 GiB of
+  host RAM. Confirmed live: after reboot the log flips from `MAP_HUGETLB
+  unavailable` to `hugetlb 2 MB pages`, arena 46.85 GiB, 593 pages spare.
+- **`--ple-io mmap`.** The PLE table (320,001,536 rows x 90 B = the whole 28.8
+  GB shard 2) ran `direct`: unbuffered 4 KiB O_DIRECT reads at 570 rows/s =
+  ~2 MB/s on rpool's DRAM-less AirDisk (its ZFS 128 KiB records make each row
+  one big random read). mmap amortizes ~1,420 rows per block fault and upstream
+  measured 40-100x on DRAM-less drives (#2040: the opposite on SATA - ours is
+  NVMe). The page-cache room comes from the arena moving to huge pages.
+- **`--pool-workers 13 -> 11`.** 12 physical cores: the engine pinned 11
+  workers + host on cores 0-11 and the 2 extra workers shared cores unpinned;
+  the engine itself recommends 11 ("Two workers on one core share its memory
+  bandwidth and slow each other down").
+
+Baseline before the changes (from `strata-iq3_s.log`): cold 60-79k prompts
+110-120 tok/s, warm re-reads ~250 tok/s marginal, decode 22-46 tok/s. Measure
+after the next rebuild: cold-prompt TTFT, decode tok/s, and the adaptive-tier
+swap rounds after a long prefill.
+
 ## [0.5.10] - 2026-12-01
 
 ### Fixed — the bootstrap died seeding the expert profile: `data_dir: command not found`
