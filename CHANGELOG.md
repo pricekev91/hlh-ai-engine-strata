@@ -8,6 +8,74 @@ This repo's version line is independent of the Strata engine pin (see
 [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) § Versioning note); the pin is
 recorded in each release entry.
 
+## [0.6.0] - 2026-12-06
+
+### Added — Qwen4-35B-A3B on the V100: weights on disk + pin 0.2.23 → **0.2.28**
+
+The point of this bump is capability: **Strata 0.2.26 added Qwen4-35B-A3B
+day-0** (model released 2026-12-04) with its own engine, `strata-q4-lite`;
+0.2.28 (2026-12-05) bundles the two days of install-fix rounds on top. The
+previous pin (0.2.23, 2026-11-27) predates the model and cannot load it.
+
+- **Weights staged on prox01**: `unsloth/Qwen4-35B-A3B-GGUF` **UD-IQ3_XXS**
+  pair — `…-00001-of-00002.gguf` 17,214,963,808 B + `…-00002-of-00002.gguf`
+  11,520,258,240 B — plus `mmproj-BF16.gguf` (0.9 GB vision encoder) and
+  `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` (2.0 GB draft layer), all under
+  `/srv/ai/models/Qwen4-IQ3_XXS/` (HDD pool; ~30 GB, downloaded 2026-12-05,
+  ~11 min). The trunk pair (~17 GB) fits fully resident in the 32 GB card —
+  no low-RAM expert swap expected; the 11.5 GB shard 2 is the PLE n-gram
+  table (host mmap, same mechanism as `--ple-io mmap` on Flash-Next).
+  Not on the SSD (`rpool/strata-models` is 78/87 GB with the IQ3_S pair).
+- **Scoped review 0.2.23 → 0.2.28** (`e654c31512de7dce66cd767c210ffb28d8e26fb9`,
+  tag v0.2.28) **PASS** per `docs/UPGRADE_POLICY.md`, performed against a
+  full checkout of the tag (not GitHub previews):
+  1. Tag annotations 0.2.24-0.2.28 read (Hy4-Flash GGUF, Ling-3.2 engine +
+     Qwen engines to **0.1.73**, Qwen4/q4-lite **0.1.74**, 0.2.27-28 fix
+     rounds: drafting-off, UD GGUF + pictures, download service).
+  2. Risk-area review: Qwen engine 0.1.70 → 0.1.73 also rides this bump —
+     it serves the IQ3_S path, so the bench gate matters for both models.
+  3. **Flag re-grep PASS**: every flag this CT's configs use still parses —
+     `--expert-profile --ple-gguf --resident-experts --kv-grow
+     --lookup-chain --prompt-cache-tail --conversation-cache-mib
+     --pool-workers --adapt-async --vram-reserve-mib --spec-min-p
+     --ple-io --max-context` in `engine/src/program/generate.cpp` /
+     `plan/plan_main.cpp`.
+  4. **Build gate PASS**: `STRATA_EXPERIMENTAL_SM60` present, the CMake
+     `base < 75` gate unchanged, the "CUDA 13 dropped sm_60/sm_70" note
+     unchanged; our env-var invocation (`STRATA_EXPERIMENTAL_SM60=1`) and
+     setup.sh option surface (`--family/--model/--gguf-dir/--low-ram/…`)
+     all still present in `terminal/setup.py`, which now also knows
+     **`--family qwen4`** as a first-class family.
+  5. **Layout PASS**: same 0.2.16 `terminal/` layout as the current pin
+     (`terminal/setup.py`, `terminal/serve/server.py`,
+     `terminal/tools/iq_pack.py`) — the helpers already resolve it.
+  6. **Volta-specific Qwen4 paths confirmed in the tagged tree**:
+     `q4_engine.cu` "CUDA sm_70+: tensor-core prefill is the default"
+     (sm_80+ int8 prefill deliberately not forced on sm_70), `q4_moe.cu`
+     `L32_VOLTA_PATH` WMMA group step, `qsa_prompt_attn_sm70_bench` +
+     the "v100/gdn-chunk" Volta GDN recurrence on the Qwen engine side
+     (opt-in `STRATA_GDN_CHUNK`). Upstream measured the q4 engine on
+     **3×V100** (PR #7774) and ran the UD GGUFs on V100 boxes (PR #7790).
+- **Aged 1 d — under the 7-day floor**: second deliberate exception (first
+  was 0.5.8/0.2.23 at 4 d). No 7-day-old tag can load Qwen4; the exception +
+  rationale are recorded in `docs/UPGRADE_POLICY.md` pin history. The
+  0.2.23 pin becomes the documented rollback (it never deployed — see
+  0.5.9/0.5.10 aborted attempts; it is a clean tree).
+
+### Changed
+- `configure-hlh-ai-engine-strata.sh`: `STRATA_VERSION` 0.2.23 → **0.2.28**,
+  `STRATA_COMMIT` → `e654c31512de7dce66cd767c210ffb28d8e26fb9`, pin comment
+  rewritten (what the bump buys on Volta + new rollback row).
+
+### Not done here (deliberate)
+- No `--model q4_*` registry entry in the deploy/configure scripts yet: the
+  deploy still builds the engine and serves the IQ3_S baseline. Qwen4 comes
+  up as a manual install/switch step on the running 0.2.28 CT (upstream
+  Terminal: `strata scan/install` from `/srv/ai/models/Qwen4-IQ3_XXS`,
+  `--family qwen4`; pictures read via the UD mmproj; MTP is one drafting
+  flag). Registry entries in `strata-switch-model.sh` follow once the manual
+  path's real config shape is known from the live 0.2.28 setup.
+
 ## [0.5.11] - 2026-12-02
 
 ### Added — boot-time huge pages on prox01 (deploy `[0b/7]`) + arena/PLE speed fixes

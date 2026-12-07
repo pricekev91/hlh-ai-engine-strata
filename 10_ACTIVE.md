@@ -2,49 +2,64 @@
 
 Active items in progress. These are the current focus areas.
 
-## Active (V100 LXC 115 Strata sm_70) — rebuild on Strata 0.2.23 (engine 0.1.70)
+## Active (V100 LXC 115 Strata sm_70) — nuke/rebuild on Strata **0.2.28** (Qwen 0.1.73 + q4-lite 0.1.74) + Qwen4-35B-A3B
 
-- [x] **Pin bumped 0.2.11 → 0.2.23** (`4560d0379348`, in-repo engine **0.1.70**,
-  upstream tag 2026-11-27) — 2026-12-01, second bump under
-  `docs/UPGRADE_POLICY.md`. Scoped review **PASS** (3,234 commits, 542 risk-area,
-  64 Volta/CUDA-12; flags + setup options + the `STRATA_EXPERIMENTAL_SM60` gate
-  + the published IQ3_S shard names all re-verified against both trees).
-  **Aged only 4 d — under the 7-day floor** (deliberate; see the policy note).
-  CHANGELOG 0.5.8.
-- [x] **Upstream's 0.2.16 folder move handled** — the venv, `serve/server.py`,
-  `tools/`, `strata-*.json`, `data/` and the compiled `engine-cuda12/` all move
-  under `/opt/strata/terminal/` at 0.2.23; all three scripts now resolve both
-  layouts, plus the rollback `STRATA_COMMIT` override is actually forwarded into
-  the CT (it never crossed `pct exec` before). CHANGELOG 0.5.8.
-- [ ] **Deploy 0.2.23 + record before/after bench** — on prox01:
+- [x] **Qwen4-35B-A3B weights staged** — 2026-12-05, prox01
+  `/srv/ai/models/Qwen4-IQ3_XXS/` (HDD pool, ~30 GB, byte-verified):
+  `unsloth/Qwen4-35B-A3B-GGUF` UD-IQ3_XXS pair (17.2 GB trunk + 11.5 GB PLE
+  shard), `mmproj-BF16.gguf` (vision), `MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf`
+  (draft layer). Not on the SSD — `rpool/strata-models` keeps the IQ3_S pair;
+  the 17 GB trunk should sit fully resident in the 32 GB card, so HDD only
+  costs load time, not decode.
+- [x] **Pin bumped 0.2.23 → 0.2.28** (`e654c31512de`, tagged 2026-12-05;
+  Qwen engines 0.1.73, Qwen4 engine `strata-q4-lite` 0.1.74) — 2026-12-06,
+  **first pin with Qwen4 support** (landed day-0 in 0.2.26). Scoped review
+  **PASS** against a full checkout of the tag (flags, setup option surface,
+  `--family qwen4`, terminal/ layout, SM60 gate, and confirmed sm_70 paths
+  inside q4lite: TC prefill default on sm_70+, `L32_VOLTA_PATH` WMMA MoE).
+  **Aged 1 d — under the 7-day floor** (second deliberate exception; no
+  older tag can load Qwen4). CHANGELOG 0.6.0.
+- [ ] **Deploy 0.2.28 (this supersedes the two aborted 0.2.23 attempts —
+  one rebuild carries 0.5.9-0.5.11 + Qwen4 capability) + record
+  before/after bench** — on prox01:
   `cd /root/git/hlh-ai-engine-strata && git pull && ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
-  (~10–40 min engine compile, pack from the SSD shards, no model download).
+  (~10-40 min engine compile, pack from the SSD shards, no model download).
   `[4/7]` **always purges** `/strata-models` and copies the **base** IQ3_S pair
-  from `/srv/ai/models/IQ3_S/` (`Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`,
-  both shards there), so the uncensored/abliterated fine-tune this CT ran from
-  2026-10-23 does **not** survive a deploy — that is deliberate (consistent
-  rebuilds, CHANGELOG 0.5.9).
+  from `/srv/ai/models/IQ3_S/`, so the uncensored/abliterated fine-tune this
+  CT ran from 2026-10-23 does **not** survive a deploy — that is deliberate
+  (consistent rebuilds, CHANGELOG 0.5.9).
   After it is up: `/health` (`images: true`), one real picture through
-  `/v1/chat/completions`, the 0.5.4 bench ladder, expert hit rate — deltas here.
+  `/v1/chat/completions`, the 0.5.4 bench ladder, expert hit rate — deltas
+  here. **Note the Qwen engine itself moved 0.1.70 → 0.1.73 in this bump**,
+  so the IQ3_S baseline numbers get re-measured, not assumed.
   Back to the fine-tune afterwards: `/srv/ai/models/strata-switch-model.sh --to iq3_s_abliterated`.
-  Rollback if 0.2.23 misbehaves: `STRATA_COMMIT=0bdcef4682c5371f7bcf130c41791c7849d78205 ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
-- [ ] **First 0.5.8 deploy attempt aborted at [4/7]** — 2026-12-01 14:27. LXC 115
-  was already destroyed at `[2/7]`; the purge of `/strata-models` succeeded but
-  the seed's space gate read a **stale `zfs available`** (8.6G while the purge
-  had just freed 83.9 GB) and refused to copy. Model pair intact on the HDD.
-  Fixed in **0.5.9** (wait for ZFS to report freed space + pre-purge projection
-  + always reseed the base pair). Recovery is a plain re-run on 0.5.9: the
-  dataset is empty, `avail` is 86.7 GiB.
-- [ ] **Second deploy attempt (0.5.9) died at [5/6]** — 2026-12-01. Strata setup
-  completed and the vision encoder was wired, then the bootstrap aborted at the
-  expert-profile seed with `data_dir: command not found` (the 0.5.8 layout
-  helpers omitted `data_dir`), before the systemd unit was written. LXC 115 is
-  still up with the engine + pack; fixed in **0.5.10**. Recover either by
-  re-running the deploy, or without a rebuild: `git pull`, `pct push 115
-  configure-hlh-ai-engine-strata.sh
-  /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh --perms 0755`, then
-  `pct exec 115 -- bash /root/strata-bootstrap/configure-hlh-ai-engine-strata.sh
-  --bootstrap-inside --model IQ3_S --vision gpu`.
+  Rollback if 0.2.28 misbehaves: `STRATA_COMMIT=4560d03793482ef367294cfbd86a4df8d5679e72 ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
+- [ ] **Qwen4 bring-up on the running CT (manual, after the baseline passes)** —
+  install from the staged files (upstream 0.2.28 Terminal: `strata scan
+  /srv/ai/models/Qwen4-IQ3_XXS` / install-your-own-files, family `qwen4`,
+  pictures via the UD mmproj; context up to 1M for UD GGUFs, drafting MTP is
+  one flag). Expect: trunk fully resident in VRAM, PLE mmap in RAM, zero
+  expert swap, 3B active → decode should beat the IQ3_S baseline. Then
+  decide whether `strata-switch-model.sh` grows `q4_iq3_xxs` registry
+  entries (sizes + HF paths are already known — CHANGELOG 0.6.0 § Not done).
+### Superseded 0.2.23 history (kept for context — the 0.5.8/0.5.9/0.5.10 script fixes stay in the tree and run in the 0.2.28 deploy)
+
+- [x] **Pin bumped 0.2.11 → 0.2.23 + both layout/rollback fixes** —
+  CHANGELOG 0.5.8: venv, `serve/server.py`, `tools/`, `strata-*.json`,
+  `data/` and the compiled `engine-cuda12/` all live under
+  `/opt/strata/terminal/` since upstream 0.2.16; all three scripts resolve
+  both layouts, and the `STRATA_COMMIT` override now actually crosses
+  `pct exec`.
+- [x] **Two 0.2.23 deploy attempts aborted** (context for the fixes they
+  produced, both long since in the tree):
+  - 2026-12-01 14:27, aborted at `[4/7]`: the purge of `/strata-models`
+    succeeded but the seed's space gate read a **stale `zfs available`**
+    (8.6G while the purge had just freed 83.9 GB) and refused to copy.
+    Fixed in **0.5.9** (wait for ZFS to report freed space + pre-purge
+    projection + always reseed the base pair).
+  - 2026-12-01, died at `[5/6]`: expert-profile seed aborted with
+    `data_dir: command not found`, before the systemd unit was written.
+    Fixed in **0.5.10**. The 0.2.28 deploy re-runs the whole flow clean.
 
 ## Active (V100 LXC 115 Strata sm_70) — nuke/rebuild on Strata 0.2.11 (engine 0.1.57)
 

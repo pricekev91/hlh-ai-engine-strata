@@ -24,7 +24,7 @@ stops LXC 111 (`hlh-ai-engine-egpu`, llama.cpp, Qwen3.8-27B) and sets it to
 | GPU | **Tesla V100 GV100GL 32 GB** (`c5:00.0`, `10de:1df0`, cc 7.0) via OCuLink — single chip, `nvidia0` |
 | Host driver | R580 `580.65.06` (last branch supporting Volta) on `6.14.11-9-pve` (6.17+ breaks 550/580 closed DKMS) |
 | CUDA | **12.8** (final toolkit with sm_70; CUDA 13 dropped sm_60/sm_70) |
-| Engine | **Strata 0.2.23** (in-repo engine 0.1.70) pinned `4560d0379348`, built from source **`-DSTRATA_EXPERIMENTAL_SM60=ON`** (Volta community path, Strata #295/#236). From upstream 0.2.16, setup's state — venv, `serve/`, run configs, logs, compiled `engine-cuda12/` — lives in `/opt/strata/terminal`; the scripts resolve both layouts. Live LXC 115 still runs 0.2.11 until the pending rebuild (`10_ACTIVE.md`). Pin policy: [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) |
+| Engine | **Strata 0.2.28** (Qwen engines 0.1.73 + Qwen4 engine `strata-q4-lite` 0.1.74) pinned `e654c31512`, built from source **`-DSTRATA_EXPERIMENTAL_SM60=ON`** (Volta community path, Strata #295/#236). From upstream 0.2.16, setup's state — venv, `serve/`, run configs, logs, compiled `engine-cuda12/` — lives in `/opt/strata/terminal`; the scripts resolve both layouts. Live LXC 115 still runs 0.2.11 until the pending rebuild (`10_ACTIVE.md`). 0.2.28 is the first pin with **Qwen4-35B-A3B** support (day-0 in 0.2.26; upstream measured it on 3×V100, PR #7774). Pin policy: [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md) |
 | Model | Qwen3.8-Flash-Next **IQ3_S** — low-RAM mode (32 GB card holds the hot experts, RAM the rest), 128 K context, int8 KV, **vision on** (GPU encoder, since 0.5.0) |
 | Model shards | `/srv/ssd-models` (host **`rpool/strata-models`** on the **SSD pool** → LXC `/srv/ssd-models`, bind `mp1`) — the 78 GB IQ3_S pair on the RaidZ1-6TB HDD pool was too slow; SSD is fast (validated live 2026-10-09) |
 | Model packs | `/srv/ai/models/strata` (host `RaidZ1-6TB/ai/models` → LXC `/srv/ai/models/strata`, same-path bind `mp0`) — packed model, MTP, tokenizer, **`models/mmproj-…-BF16.gguf` (0.9 GB image encoder)** |
@@ -133,7 +133,7 @@ What that does, in order:
    `--bootstrap-inside`:
    - CUDA 12.8 toolkit + driver-branch userspace **apt-pinned to `580.65.06`**
      (exact-match FATAL gate — NVML requires userspace == host kernel driver),
-   - Strata 0.2.23 (in-repo engine 0.1.70) at pinned `4560d0379348` → `/opt/strata`
+   - Strata 0.2.28 (Qwen engines 0.1.73 + Qwen4 engine `strata-q4-lite` 0.1.74) at pinned `e654c31512` → `/opt/strata`
      (0.2.16 layout: setup's venv, configs, logs and compiled engine under `/opt/strata/terminal`),
    - `STRATA_EXPERIMENTAL_SM60=1 ./setup.sh --setup --family qwen --model IQ3_S
      --context 262144 --kv k8v4 --vision gpu --gpu 0 --port 80 --host 0.0.0.0
@@ -255,12 +255,13 @@ hlh-ai-engine-strata/
   git history predate the reset.
 - Change management: PRs + review for code changes; docs can be direct.
 - Pinned externals:
-  - Strata `4560d03793482ef367294cfbd86a4df8d5679e72` (0.2.23, in-repo engine 0.1.70,
-    tagged 2026-11-27) —
+  - Strata `e654c31512de7dce66cd767c210ffb28d8e26fb9` (0.2.28, Qwen engines 0.1.73 +
+    Qwen4 engine `strata-q4-lite` 0.1.74, tagged 2026-12-05) —
     bumped deliberately per [docs/UPGRADE_POLICY.md](docs/UPGRADE_POLICY.md)
     (rebuilds the engine; re-run `setup.sh` in the LXC after). The IaC pins
-    0.2.23; the live LXC 115 still runs 0.2.11 until the pending nuke/rebuild
-    (`10_ACTIVE.md`). Rollback pin: `0bdcef4682c5` (0.2.11, engine 0.1.57).
+    0.2.28; the live LXC 115 still runs 0.2.11 until the pending nuke/rebuild
+    (`10_ACTIVE.md`). Rollback pin: `4560d0379348` (0.2.23, engine 0.1.70), before
+    that `0bdcef4682c5` (0.2.11, engine 0.1.57).
   - CUDA `12.8.0-1` (final sm_70 toolkit) + userspace `580.65.06` (last Volta driver).
     Do **not** move to CUDA 13.x (drops sm_70) or driver 590+ (drops Volta).
 - Scope: this repo owns LXC 115 lifecycle, Strata install, and the 111→115

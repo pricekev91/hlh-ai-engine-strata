@@ -72,39 +72,48 @@ EOF
 # --- PINNED VERSIONS (V100 Volta cc 7.0) ---
 # R580 580.65.06 = last driver supporting Volta (host kernel driver, installed via .run --dkms).
 # CUDA 12.8 = final toolkit with sm_70 (CUDA 13 dropped sm_60/sm_70; Strata needs CUDA 12.x).
-# Strata: v0.2.23 (in-repo engine 0.1.70, tagged 2026-11-27) - the newest upstream release
-# at the time of this bump. Scoped review 0.2.11 -> 0.2.23 PASS (docs/UPGRADE_POLICY.md,
-# recorded in CHANGELOG 0.5.8): every serve flag this config uses is still there, the
-# setup.sh options are unchanged, and the sm_70 build gate (STRATA_EXPERIMENTAL_SM60) is
-# still required and still admits cc 7.0. AGED only 4 d at the bump, under the policy's
-# 7-day floor - the policy-strict pick was v0.2.21.1; the deploy bench decides.
-# The one breaking change for this CT is upstream's 0.2.16 folder move: setup.sh now runs
-# terminal/setup.py and everything setup writes - .venv, strata-*.json, strata-*.log,
-# models/ packs/ mtp/ and the compiled engine-cuda12/ - lives under terminal/ (setup.py's
-# move_over_old_layout() relocates a pre-0.2.16 clone's state on its first run). The
-# app_dir()/venv_python()/serve_py() helpers below resolve both layouts, so a 0.2.11
-# container upgraded in place still gets a working unit either way.
-# The sm_70 experimental path is unchanged (STRATA_EXPERIMENTAL_SM60=1, CUDA 12.x source
-# build; the CMake gate base < 75 still requires the flag). What this bump buys on Volta:
-# engine 0.1.57 -> 0.1.70 (the 0.1.58-0.1.60 tuned-drafter/prefill rounds and everything
-# since), a larger --prefill auto chunk ceiling for cc 7.0 single cards, the "fits / may
-# run slower" sizing label for a V100 32 GB, sm_60..75 kernel-compile fixes and the QSA
-# select path without __match_any_sync below sm_70.
+# Strata: v0.2.28 (tagged 2026-12-05) - the newest upstream release at the time of this
+# bump, and the FIRST that supports Qwen4-35B-A3B (Qwen4 landed day-0 in 0.2.26 with its
+# own engine, strata-q4-lite 0.1.74; the Qwen/Inkling/Ling engines ride 0.2.25's bump to
+# 0.1.73, which also covers the Qwen3.8 IQ3_S path this CT serves). The 0.2.23 pin
+# (4560d0379, CHANGELOG 0.5.8) is superseded before it ever deployed - the two pending
+# 0.2.23 deploy attempts aborted in [4/7]/[5/6]; this one rebuild carries everything
+# from 0.5.9-0.5.11 plus Qwen4 capability. Scoped review 0.2.23 -> 0.2.28 PASS
+# (docs/UPGRADE_POLICY.md, recorded in CHANGELOG 0.6.0): every serve/engine flag this
+# config uses still parses (engine/src/program/generate.cpp), the setup.sh options are
+# unchanged, the terminal/ layout (0.2.16 move) is unchanged, and the sm_70 build gate
+# (STRATA_EXPERIMENTAL_SM60, CMake gate base < 75) is still required and still admits
+# cc 7.0. AGED 1 d at the bump, under the policy's 7-day floor - second deliberate
+# exception (the first: 0.5.8/0.2.23 at 4 d); the trigger here is day-0 Qwen4 support
+# with upstream's own 3xV100 measurements (PR #7774). The deploy bench decides.
+# What this bump buys on Volta, verified in the tagged tree:
+# - Qwen4 engine src/q4lite/: explicit Volta paths - q4_engine.cu "CUDA sm_70+:
+#   tensor-core prefill is the default" (sm_80+ int8 prefill stays opt-in; sm_70/75/
+#   Pascal keep their own path), q4_moe.cu L32_VOLTA_PATH WMMA group step (sm_70),
+#   __nanosleep sm_70+ comment in the MoE counter spin. q4lite is built in-tree by the
+#   same setup.sh/CMake invocation; upstream ships it as CUDA 12.9 builds but we build
+#   from source against our CUDA 12.8 (still 12.x; the gate comment "CUDA 13 dropped
+#   sm_60 and sm_70" is unchanged).
+# - Volta QSA/GDN work on the Qwen engine: qsa_prompt_attn_sm70_bench (prompt_attn_v70_
+#   kernel compiled in under the SM60 gate) and the "v100/gdn-chunk" chunked Volta GDN
+#   prompt recurrence (opt-in STRATA_GDN_CHUNK, cc 7.0 only).
+# - engine 0.1.70 -> 0.1.73 for the Qwen family (0.2.24-0.2.25 rounds: Hy4-Flash GGUF,
+#   Ling-3.2 engine, Inkling 128K default).
 # The Qwen family keeps the MTP draft layer; DFlash 2 (the new default drafter of the
 # Inkling family) is not wired into qwen configs, so --lookup-chain behaves as before.
 # CAVEAT (unchanged since 0.1.42): two NVIDIA defaults change answers slightly -
 # STRATA_ROUTE_TAIL_SKIP=7 (skip experts ranked 7th+ in every window of a miss) and the
 # measured PCIe share. Set STRATA_ROUTE_TAIL_SKIP=0 and STRATA_PCIE_FRAC_DEFAULT=old in
 # the unit's Environment= lines to get old-identical answers at the cost of the speed.
-# Rollback pin: 0bdcef4682c5371f7bcf130c41791c7849d78205 (0.2.11, engine 0.1.57) - CHANGELOG 0.5.5.
-# Before that: 7695859aa13afb248bdb4d36f9b2e95707db079d (0.1.43).
+# Rollback pin: 4560d03793482ef367294cfbd86a4df8d5679e72 (0.2.23, engine 0.1.70) - CHANGELOG 0.5.8.
+# Before that: 0bdcef4682c5371f7bcf130c41791c7849d78205 (0.2.11, engine 0.1.57).
 CUDA_VERSION="${CUDA_VERSION:-12.8.0-1}"
 CUDA_MAJOR="${CUDA_MAJOR:-12.8}"
 NVIDIA_DRIVER_VERSION="${NVIDIA_DRIVER_VERSION:-580.65.06}"
 DRIVER_BRANCH="${DRIVER_BRANCH:-580}"
 STRATA_REPO="https://github.com/Niko1221/Strata.git"
-STRATA_VERSION="${STRATA_VERSION:-0.2.23}"
-STRATA_COMMIT="${STRATA_COMMIT:-4560d03793482ef367294cfbd86a4df8d5679e72}"   # v0.2.23 (in-repo engine 0.1.70, tagged 2026-11-27)
+STRATA_VERSION="${STRATA_VERSION:-0.2.28}"
+STRATA_COMMIT="${STRATA_COMMIT:-e654c31512de7dce66cd767c210ffb28d8e26fb9}"   # v0.2.28 (Qwen engines 0.1.73 + q4-lite 0.1.74, tagged 2026-12-05)
 STRATA_DIR="/opt/strata"
 STRATA_MODEL_DIR="/srv/ai/models/strata"
 MODEL_FAMILY="qwen"

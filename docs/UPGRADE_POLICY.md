@@ -69,8 +69,8 @@ Record the review result in the CHANGELOG entry for the bump.
 STRATA_COMMIT=<previous-pin> ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes
 ```
 
-Current rollback pin: `0bdcef4682c5371f7bcf130c41791c7849d78205` (0.2.11, engine 0.1.57).
-Previous: `7695859aa13afb248bdb4d36f9b2e95707db079d` (0.1.43).
+Current rollback pin: `4560d03793482ef367294cfbd86a4df8d5679e72` (0.2.23, engine 0.1.70).
+Previous: `0bdcef4682c5371f7bcf130c41791c7849d78205` (0.2.11, engine 0.1.57).
 
 Since 0.5.8 the deploy forwards `STRATA_COMMIT` / `STRATA_VERSION` into the LXC
 (`pct exec … -- env …`); before that the override died on the host, because
@@ -81,6 +81,7 @@ at the script's own default. `[7/7]` now prints what the checkout really is.
 
 | Repo version | Strata pin | Engine | Tag date | Aged | Review |
 |---|---|---|---|---|---|
+| 0.6.0 | `e654c3151` (0.2.28) | Qwen 0.1.73 + q4-lite 0.1.74 | 2026-12-05 | 1 d ⚠ | PASS — CHANGELOG 0.6.0 |
 | 0.5.8 | `4560d0379` (0.2.23) | 0.1.70 (in-repo) | 2026-11-27 | 4 d ⚠ | PASS — CHANGELOG 0.5.8 |
 | 0.5.5 | `0bdcef468` (0.2.11) | 0.1.57 | 2026-11-05 | 7 d | PASS — CHANGELOG 0.5.5 |
 | 0.4.2 | `7695859` (0.1.43) | 0.1.43 | 2026-10-11 | — | manual (pre-policy) |
@@ -90,6 +91,15 @@ at the script's own default. `[7/7]` now prints what the checkout really is.
 exception taken for the cc 7.0 prefill/sizing work, not a policy change. The
 policy-strict pick that week was `v0.2.21.1` (2026-11-24, 7 d). The deploy gate
 still has to pass; if it does not, the rollback row above is the answer.
+
+⚠ 0.6.0 pins 0.2.28 at 1 day old — the second deliberate exception. The
+trigger: Qwen4-35B-A3B (released 2026-12-04) is supported day-0 only from
+0.2.26 up, and the whole point of the rebuild is Qwen4 on this V100; the
+policy-strict pick (≤0.2.21, 7 d old) cannot load the model at all. Risk is
+mitigated by upstream's own Volta work in the tagged tree (q4lite has sm_70
+tensor-core prefill + L32_VOLTA_PATH WMMA MoE; the q4 engine was measured on
+3×V100 upstream, PR #7774) and by 0.2.28 bundling the 0.2.26/27 install-fix
+rounds. Deploy gate + one-command rollback (0.2.23) as always.
 
 ## Versioning note
 
