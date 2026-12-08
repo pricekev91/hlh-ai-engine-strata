@@ -38,7 +38,7 @@ Active items in progress. These are the current focus areas.
   `strata.service → serve/server.py --config /opt/strata/terminal/strata-qwen4-35b-a3b-ud-q4_k_xl.json`,
   q4-lite engine **0.1.77** (component, CUDA 12), `--expert-cache auto --kv
   int8 --kv-resident 32768 --max-context 262144 --vision --spec 2`,
-  drafting **off**, effort **high**.
+  drafting **off**, effort **high** (MTP turned on later — next item).
   Live state confirmed in the log: **expert cache 10240/10240 slots = 19.92
   GiB, every expert on the GPU** (R4 hit path, zero CPU prefill share);
   **7,734 MiB VRAM free** with everything loaded; PLE table 10.7 GiB locked
@@ -50,16 +50,42 @@ Active items in progress. These are the current focus areas.
   41-54); long prompt **5,528 tok prefill in 3.89 s ≈ 1,560 tok/s**
   (IQ3_S was 367-779 warm / 110-120 cold at 60-79k); vision works —
   `reasoning_effort: off` answered a synthetic image in 0.7 s, `/health`
-  `images: true`. Synthetic pixel-font OCR answered "4" for "42" — vision
-  quality on the CPU tower is the next thing worth a real-photo test.
-- [ ] **Qwen4 tuning candidates (open)** — (a) enable MTP drafting
-  (`MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` is staged) and re-bench spec 2 vs MTP;
-  (b) test `--vision gpu` if the q4-lite component supports it (CPU tower
-  today); (c) context 262,144 → 1M (UD GGUF limit upstream) once long-context
-  behaviour is checked; (d) A/B UD-Q4_K_XL vs the staged UD-IQ3_XXS;
-  (e) once the config shape is final, add `q4_*` registry entries to
-  `strata-switch-model.sh` (sizes + HF paths already known — CHANGELOG 0.6.0
-  § Not done), and restore the abliterated fine-tune or retire that branch.
+  `images: true`.
+- [x] **MTP drafting — DONE 2026-12-08; ON in the live config.** The BF16 MTP
+  head was fetched/packed on the box (`tools/mtp_fetch.py` →
+  `mtp_pack.py --experts q8_0` → `mtp_rt.py`), giving
+  `prepared/UD-Q4_K_XL/mtp-rt/` (`dense.bin` 66 MiB + `experts.bin` 816 MiB).
+  Live config keys: `qwen4_mtp: <…>/mtp-rt`, `qwen4_mtp_mode: "on"`,
+  `qwen4_mtp_spec: 3`; the install's `"mtp": false` **must be removed** or it
+  vetoes the sidecar. Engine args become `--mtp <rt> --spec 3 --spec-min-p
+  0.5` (the plain `--spec 2` is dropped), 928 MiB VRAM, `drafting: mtp`,
+  spec window 12 (MTP up to 3 + lookup). Acceptance **788/884 drafts (89%)**.
+  **Bench (same prompts, one restart per arm, client wall):**
+
+  | Arm | decode 500 tok (eff off) | thinking 129 tok | prefill 5.5k | vision warm, 72 tok |
+  |---|---|---|---|---|
+  | Base | 94.5 | 70.0 | 1.3-1.5k | 0.31 s (CPU) |
+  | **MTP** | **138.6 / 152.5 / 161.4** | 78.7 / 110.3 / 133.5 | 1.3-1.5k | 0.24-0.27 s (CPU) |
+  | Vision GPU | 97.1 | 76.1 | 1.3-1.5k | 0.23 s (GPU) |
+  | MTP + Vision GPU | 154.9 / 160.2 | 123.8 / 135.3 | 1.3-1.5k | 0.24-0.33 s (GPU) |
+
+  MTP gives **~1.5-1.6x decode**, ~1.4x on thinking text; prefill is unchanged
+  (noise ±12% between restarts). Engine-internal decode in the log is
+  ~179 tok/s — the client figure carries ~0.3-0.6 s of per-request
+  parking/overhead. **Vision-GPU verdict: not worth it here.** The
+  `strata-vision` CUDA reader does load on the V100 (`vision.gpu: true` →
+  `--gpu`, tower on GPU, 907 MiB, server adds `--vram-elastic`), but on a
+  realistic 340-token image warm is **0.37 s GPU vs 0.36 s CPU**, and the GPU
+  tower loads lazily on the first image (**6.3 s** vs CPU's ~2.4 s, tower
+  preloaded at start). Keep the default CPU tower. Every arm read the 5x7
+  pixel-font "42" correctly at both sizes — the earlier "4" was the 3x5/16 px
+  test image, not a model error.
+- [ ] **Qwen4 tuning candidates (open)** — (a) context 262,144 → 1M (UD GGUF
+  limit upstream) once long-context behaviour is checked; (b) A/B UD-Q4_K_XL
+  vs the staged UD-IQ3_XXS; (c) once the config shape is final, add `q4_*`
+  registry entries to `strata-switch-model.sh` (sizes + HF paths already known
+  — CHANGELOG 0.6.0 § Not done), and restore the abliterated fine-tune or
+  retire that branch. MTP and vision placement are settled above.
 ### Superseded 0.2.23 history (kept for context — the 0.5.8/0.5.9/0.5.10 script fixes stay in the tree and run in the 0.2.28 deploy)
 
 - [x] **Pin bumped 0.2.11 → 0.2.23 + both layout/rollback fixes** —

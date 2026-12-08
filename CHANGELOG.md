@@ -76,24 +76,50 @@ took over. The installed quant is **UD-Q4_K_XL** (pack
 `qwen4-35b-a3b-ud-q4_k_xl`, prepared `trunk40.gguf` + 40x256 expert profile);
 trunk + PLE shard moved to `/srv/ssd-models/qwen4-35b-a3b/`. The q4-lite
 engine component is **0.1.77** (upstream feed, CUDA 12). Config:
-262,144 ctx, int8 KV with 32k resident cells, `--spec 2`, vision on,
-drafting off, effort high.
+262,144 ctx, int8 KV with 32k resident cells, vision on (CPU tower), effort
+high; installed without drafting, then MTP turned on in the tuning pass below.
 
 Measured on the V100 (this board: Gen3 x4 OCuLink, 24 cores, 55 GB):
 
 | Test | Result |
 |---|---|
-| Short decode | **65.2 tok/s** (129 tok, 1.98 s incl. 38-tok prefill) |
-| Prefill, 5.5k prompt | **~1,560 tok/s** (5,528 tok in 3.89 s) |
-| Vision | works; `images: true`; `effort=off` answered in 0.7 s |
-| Expert residency | **10,240/10,240 slots on GPU, 19.92 GiB; 7.7 GiB VRAM free** |
+| Decode, 500 tok, effort off | **94.5 tok/s** base → **155-160 tok/s with MTP** |
+| Thinking answer, 129 tok | **70.0 tok/s** base → **124-135 tok/s with MTP** |
+| Prefill, 5.5k prompt | **~1.2-1.5k tok/s client, 1.66-1.68k engine** (no MTP effect, ±12% restart noise) |
+| Vision | works; `images: true`; 340-token image **0.36 s CPU** warm, "42" correct |
+| Expert residency | **10,240/10,240 slots on GPU, 19.92 GiB; 6.8 GiB VRAM free with MTP** |
 | PLE / KV | PLE 10.7 GiB locked in RAM (49 s); KV 32k/262k cells resident (2.58 GiB pinned) |
+| MTP | 928 MiB VRAM, **drafts accepted 788/884 (89%)**, engine decode in log ~179 tok/s |
 
 For comparison, the IQ3_S baseline on the same box was 41-54 tok/s decode
 and 367-779 tok/s warm prefill (110-120 cold at 60-79k) — Qwen4 at
 UD-Q4_K_XL beats it on both, with every expert resident and zero swap.
-Open tuning: MTP drafting (staged, off), `--vision gpu` (tower runs on CPU),
-1M context, A/B vs the staged UD-IQ3_XXS, switch-model registry entries.
+
+#### Tuning pass — MTP and vision placement (2026-12-08)
+
+Same prompts per arm, one restart between arms. `MTP` = the MTP head fetched
+and packed on the box (`mtp_fetch.py` → `mtp_pack.py --experts q8_0` →
+`mtp_rt.py`, `mtp-rt/dense.bin` + `experts.bin`), config `qwen4_mtp` +
+`qwen4_mtp_mode: on` + `qwen4_mtp_spec: 3`; the install's `"mtp": false`
+must be removed. `Vision GPU` = `vision.gpu: true` (server passes `--gpu` and
+adds `--vram-elastic`; `strata-vision` loads its tower on the V100).
+
+| Arm | decode 500 tok | thinking 129 tok | vision warm, 72 tok |
+|---|---|---|---|
+| Base | 94.5 | 70.0 | 0.31 s CPU |
+| **MTP** | **138.6 / 152.5 / 161.4** | 78.7 / 110.3 / 133.5 | 0.24-0.27 s CPU |
+| Vision GPU | 97.1 | 76.1 | 0.23 s GPU |
+| MTP + Vision GPU | 154.9 / 160.2 | 123.8 / 135.3 | 0.24-0.33 s GPU |
+
+Verdict: MTP is a clear **~1.5-1.6x decode** win at 89% acceptance and is
+now on in the live config. GPU vision **did not help**: identical warm time
+on a realistic 340-token image (0.37 s vs 0.36 s CPU), a 6.3 s lazy tower
+load on first use and 907 MiB of VRAM; the CPU tower stays. Answers were
+"42" in every arm on 5x7 pixel-font images at two sizes (the earlier "4" was
+a 3x5/16 px test image, not a model error).
+
+Remaining: 1M context, A/B vs the staged UD-IQ3_XXS, `q4_*` registry entries
+in `strata-switch-model.sh`, abliterated branch restore-or-retire.
 
 ### Not done here (deliberate)
 - No `--model q4_*` registry entry in the deploy/configure scripts yet: the
