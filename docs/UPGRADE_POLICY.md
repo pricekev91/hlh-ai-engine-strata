@@ -99,7 +99,10 @@ policy-strict pick (≤0.2.21, 7 d old) cannot load the model at all. Risk is
 mitigated by upstream's own Volta work in the tagged tree (q4lite has sm_70
 tensor-core prefill + L32_VOLTA_PATH WMMA MoE; the q4 engine was measured on
 3×V100 upstream, PR #7774) and by 0.2.28 bundling the 0.2.26/27 install-fix
-rounds. Deploy gate + one-command rollback (0.2.23) as always.
+rounds. **Deploy gate PASSED 2026-12-08** — rebuilt, IQ3_S served, then Qwen4-
+35B-A3B UD-Q4_K_XL took over: 65 tok/s decode, ~1,560 tok/s prefill at 5.5k,
+all 10,240 experts GPU-resident, 7.7 GiB VRAM free (CHANGELOG 0.6.0 § Live
+validation). One-command rollback (0.2.23) stays ready.
 
 ## Versioning note
 

@@ -67,6 +67,34 @@ previous pin (0.2.23, 2026-11-27) predates the model and cannot load it.
   `STRATA_COMMIT` → `e654c31512de7dce66cd767c210ffb28d8e26fb9`, pin comment
   rewritten (what the bump buys on Volta + new rollback row).
 
+### Live validation — 2026-12-08 (deployed + Qwen4 serving)
+
+Deploy: nuke/rebuild on 2026-12-08 (backup
+`/srv/ai/models/strata/pre-rebuild-20261208-122158`); the 0.2.28 tree built
+on the Volta path and IQ3_S served, then Qwen4 was installed manually and
+took over. The installed quant is **UD-Q4_K_XL** (pack
+`qwen4-35b-a3b-ud-q4_k_xl`, prepared `trunk40.gguf` + 40x256 expert profile);
+trunk + PLE shard moved to `/srv/ssd-models/qwen4-35b-a3b/`. The q4-lite
+engine component is **0.1.77** (upstream feed, CUDA 12). Config:
+262,144 ctx, int8 KV with 32k resident cells, `--spec 2`, vision on,
+drafting off, effort high.
+
+Measured on the V100 (this board: Gen3 x4 OCuLink, 24 cores, 55 GB):
+
+| Test | Result |
+|---|---|
+| Short decode | **65.2 tok/s** (129 tok, 1.98 s incl. 38-tok prefill) |
+| Prefill, 5.5k prompt | **~1,560 tok/s** (5,528 tok in 3.89 s) |
+| Vision | works; `images: true`; `effort=off` answered in 0.7 s |
+| Expert residency | **10,240/10,240 slots on GPU, 19.92 GiB; 7.7 GiB VRAM free** |
+| PLE / KV | PLE 10.7 GiB locked in RAM (49 s); KV 32k/262k cells resident (2.58 GiB pinned) |
+
+For comparison, the IQ3_S baseline on the same box was 41-54 tok/s decode
+and 367-779 tok/s warm prefill (110-120 cold at 60-79k) — Qwen4 at
+UD-Q4_K_XL beats it on both, with every expert resident and zero swap.
+Open tuning: MTP drafting (staged, off), `--vision gpu` (tower runs on CPU),
+1M context, A/B vs the staged UD-IQ3_XXS, switch-model registry entries.
+
 ### Not done here (deliberate)
 - No `--model q4_*` registry entry in the deploy/configure scripts yet: the
   deploy still builds the engine and serves the IQ3_S baseline. Qwen4 comes

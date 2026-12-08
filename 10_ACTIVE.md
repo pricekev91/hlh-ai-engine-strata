@@ -19,29 +19,47 @@ Active items in progress. These are the current focus areas.
   inside q4lite: TC prefill default on sm_70+, `L32_VOLTA_PATH` WMMA MoE).
   **Aged 1 d — under the 7-day floor** (second deliberate exception; no
   older tag can load Qwen4). CHANGELOG 0.6.0.
-- [ ] **Deploy 0.2.28 (this supersedes the two aborted 0.2.23 attempts —
-  one rebuild carries 0.5.9-0.5.11 + Qwen4 capability) + record
-  before/after bench** — on prox01:
-  `cd /root/git/hlh-ai-engine-strata && git pull && ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
-  (~10-40 min engine compile, pack from the SSD shards, no model download).
-  `[4/7]` **always purges** `/strata-models` and copies the **base** IQ3_S pair
-  from `/srv/ai/models/IQ3_S/`, so the uncensored/abliterated fine-tune this
-  CT ran from 2026-10-23 does **not** survive a deploy — that is deliberate
-  (consistent rebuilds, CHANGELOG 0.5.9).
-  After it is up: `/health` (`images: true`), one real picture through
-  `/v1/chat/completions`, the 0.5.4 bench ladder, expert hit rate — deltas
-  here. **Note the Qwen engine itself moved 0.1.70 → 0.1.73 in this bump**,
-  so the IQ3_S baseline numbers get re-measured, not assumed.
-  Back to the fine-tune afterwards: `/srv/ai/models/strata-switch-model.sh --to iq3_s_abliterated`.
-  Rollback if 0.2.28 misbehaves: `STRATA_COMMIT=4560d03793482ef367294cfbd86a4df8d5679e72 ./deploy-hlh-ai-engine-strata.sh --skip-host-driver --yes`
-- [ ] **Qwen4 bring-up on the running CT (manual, after the baseline passes)** —
-  install from the staged files (upstream 0.2.28 Terminal: `strata scan
-  /srv/ai/models/Qwen4-IQ3_XXS` / install-your-own-files, family `qwen4`,
-  pictures via the UD mmproj; context up to 1M for UD GGUFs, drafting MTP is
-  one flag). Expect: trunk fully resident in VRAM, PLE mmap in RAM, zero
-  expert swap, 3B active → decode should beat the IQ3_S baseline. Then
-  decide whether `strata-switch-model.sh` grows `q4_iq3_xxs` registry
-  entries (sizes + HF paths are already known — CHANGELOG 0.6.0 § Not done).
+- [x] **Deploy 0.2.28 — DONE 2026-12-08** (nuke deploy; backup at
+  `/srv/ai/models/strata/pre-rebuild-20261208-122158`). The two aborted 0.2.23
+  attempts are folded into history below; this rebuild carried 0.5.9-0.5.11 +
+  the Qwen4-capable tree in one pass. IQ3_S came up first, then the manual
+  Qwen4 switch below replaced it as the serving model. The deploy still
+  reseeds the base IQ3_S pair onto `/strata-models` when run — the Qwen4
+  install later repurposed the SSD for its trunk+PLE (see next item).
+- [x] **Qwen4 bring-up — DONE 2026-12-08, on UD-Q4_K_XL (not the staged
+  IQ3_XXS)**. Installed through the 0.2.28 Terminal installer from
+  `/srv/ai/models/Qwen4-Q4_K_XL/` (packed to
+  `/srv/ai/models/strata/packs/qwen4-35b-a3b-ud-q4_k_xl`, prepared
+  `trunk40.gguf` + expert profile in `models/strata/models/qwen4-35b-a3b/`).
+  Files then moved to the SSD: `/srv/ssd-models/qwen4-35b-a3b/` (`trunk40-
+  UD-Q4_K_XL.gguf` + the `-00002` PLE shard; `/strata-models` now 34G/87G).
+  The IQ3_XXS pair stays staged on the HDD (`/srv/ai/models/Qwen4-IQ3_XXS/`)
+  for an A/B later. Service:
+  `strata.service → serve/server.py --config /opt/strata/terminal/strata-qwen4-35b-a3b-ud-q4_k_xl.json`,
+  q4-lite engine **0.1.77** (component, CUDA 12), `--expert-cache auto --kv
+  int8 --kv-resident 32768 --max-context 262144 --vision --spec 2`,
+  drafting **off**, effort **high**.
+  Live state confirmed in the log: **expert cache 10240/10240 slots = 19.92
+  GiB, every expert on the GPU** (R4 hit path, zero CPU prefill share);
+  **7,734 MiB VRAM free** with everything loaded; PLE table 10.7 GiB locked
+  in RAM (49 s); KV 32k of 262k cells resident (2.58 GiB pinned RAM); vision
+  tower loads **on the CPU** (12 threads, 4.5 s) — `"gpu": false` in the
+  config; RAM 38/56 GB used.
+  **First bench (2026-12-08, via /v1/chat/completions):** short decode
+  **65.2 tok/s** (129 tok in 1.98 s incl. 38-tok prefill; IQ3_S baseline was
+  41-54); long prompt **5,528 tok prefill in 3.89 s ≈ 1,560 tok/s**
+  (IQ3_S was 367-779 warm / 110-120 cold at 60-79k); vision works —
+  `reasoning_effort: off` answered a synthetic image in 0.7 s, `/health`
+  `images: true`. Synthetic pixel-font OCR answered "4" for "42" — vision
+  quality on the CPU tower is the next thing worth a real-photo test.
+- [ ] **Qwen4 tuning candidates (open)** — (a) enable MTP drafting
+  (`MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf` is staged) and re-bench spec 2 vs MTP;
+  (b) test `--vision gpu` if the q4-lite component supports it (CPU tower
+  today); (c) context 262,144 → 1M (UD GGUF limit upstream) once long-context
+  behaviour is checked; (d) A/B UD-Q4_K_XL vs the staged UD-IQ3_XXS;
+  (e) once the config shape is final, add `q4_*` registry entries to
+  `strata-switch-model.sh` (sizes + HF paths already known — CHANGELOG 0.6.0
+  § Not done), and restore the abliterated fine-tune or retire that branch.
 ### Superseded 0.2.23 history (kept for context — the 0.5.8/0.5.9/0.5.10 script fixes stay in the tree and run in the 0.2.28 deploy)
 
 - [x] **Pin bumped 0.2.11 → 0.2.23 + both layout/rollback fixes** —
