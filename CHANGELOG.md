@@ -91,9 +91,12 @@ Measured on the V100 (this board: Gen3 x4 OCuLink, 24 cores, 55 GB):
 | PLE / KV | PLE 10.7 GiB locked in RAM (49 s); KV 32k/262k cells resident (2.58 GiB pinned) |
 | MTP | 928 MiB VRAM, **drafts accepted 788/884 (89%)**, engine decode in log ~179 tok/s |
 
-For comparison, the IQ3_S baseline on the same box was 41-54 tok/s decode
-and 367-779 tok/s warm prefill (110-120 cold at 60-79k) — Qwen4 at
-UD-Q4_K_XL beats it on both, with every expert resident and zero swap.
+For comparison, the Qwen3.8-Flash-Next IQ3_S baseline on the same box was
+41-54 tok/s decode and 367-779 tok/s warm prefill (110-120 cold at 60-79k);
+it also ran with **vision on** (`--vision gpu` since 0.5.0), so its decode
+sample carries the resident encoder's VRAM cost. Qwen4 at UD-Q4_K_XL beats it
+on both, with every expert resident and zero swap; test shapes differ
+(footnotes below).
 
 #### Tuning pass — MTP and vision placement (2026-12-08)
 
@@ -106,10 +109,22 @@ adds `--vram-elastic`; `strata-vision` loads its tower on the V100).
 
 | Arm | decode 500 tok | thinking 129 tok | vision warm, 72 tok |
 |---|---|---|---|
+| **Qwen3.8-Flash-Next IQ3_S** (baseline, historical) | 41-54 † | — | on (GPU), not timed |
 | Base | 94.5 | 70.0 | 0.31 s CPU |
 | **MTP** | **138.6 / 152.5 / 161.4** | 78.7 / 110.3 / 133.5 | 0.24-0.27 s CPU |
 | Vision GPU | 97.1 | 76.1 | 0.23 s GPU |
 | MTP + Vision GPU | 154.9 / 160.2 | 123.8 / 135.3 | 0.24-0.33 s GPU |
+
+† QFN decode: 41.8-47.5 tok/s typical, 54.4 at 75K ctx (0.5.4), 39.1-54.7
+spread; measured on the 0.2.11-0.2.23 line (engine 0.1.57-0.1.70), not the
+500-token effort-off test. It ran **vision-on** (`--vision gpu`, the IaC
+default since 0.5.0), so the resident encoder's ~1.1-1.4 GB / ~850 expert slots
+(~3-5% on 16 GB cards upstream) is in that sample; no image-latency samples
+were kept. Prefill 367-779 is from 2026-10-11 (3,425 tok in 9.3 s = 368;
+80,505 tok in 103 s = 782; 0.5.4 ladder 567-589) — predates 0.5.0 vision, but
+text prefill is unaffected by the encoder. Not the 5,529-token test; IQ3_S's
+expert cache was split VRAM/RAM (12.6-15.7k slots, ~90% hit), so this stays a
+historical column.
 
 Verdict: MTP is a clear **~1.5-1.6x decode** win at 89% acceptance and is
 now on in the live config. GPU vision **did not help**: identical warm time

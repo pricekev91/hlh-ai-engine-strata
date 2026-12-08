@@ -64,10 +64,24 @@ Active items in progress. These are the current focus areas.
 
   | Arm | decode 500 tok (eff off) | thinking 129 tok | prefill 5.5k | vision warm, 72 tok |
   |---|---|---|---|---|
+  | **Qwen3.8-Flash-Next IQ3_S** (baseline, historical) | 41-54 † | — | 367-779 ‡ | on (GPU), not timed |
   | Base | 94.5 | 70.0 | 1.3-1.5k | 0.31 s (CPU) |
   | **MTP** | **138.6 / 152.5 / 161.4** | 78.7 / 110.3 / 133.5 | 1.3-1.5k | 0.24-0.27 s (CPU) |
   | Vision GPU | 97.1 | 76.1 | 1.3-1.5k | 0.23 s (GPU) |
   | MTP + Vision GPU | 154.9 / 160.2 | 123.8 / 135.3 | 1.3-1.5k | 0.24-0.33 s (GPU) |
+
+  † QFN IQ3_S decode: 41.8-47.5 tok/s typical, 54.4 at 75K ctx (0.5.4 bench),
+  39.1-54.7 spread; measured on the 0.2.11-0.2.23 line (engine 0.1.57-0.1.70),
+  not the 500-token effort-off test. QFN also ran **vision-on** (`--vision
+  gpu`, the IaC default since 0.5.0), so that decode sample includes the
+  resident GPU encoder (~1.1-1.4 GB, ~850 expert slots, ~3-5% on 16 GB cards
+  upstream); no image-latency samples were kept. ‡ QFN IQ3_S prefill,
+  2026-10-11: 3,425 tok in 9.3 s (368 tok/s), 80,505 tok in 103 s (782); the
+  0.5.4 long-context ladder measured 567-589; not the 5,529-token test (it
+  predates 0.5.0 vision, but text prefill is unaffected by the encoder).
+  IQ3_S ran with the expert cache split VRAM/RAM (12.6-15.7k slots, ~90% hit)
+  vs Qwen4 all-resident, and its pair is no longer on the SSD — so this stays
+  a historical column.
 
   MTP gives **~1.5-1.6x decode**, ~1.4x on thinking text; prefill is unchanged
   (noise ±12% between restarts). Engine-internal decode in the log is
