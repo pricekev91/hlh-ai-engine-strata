@@ -96,7 +96,8 @@ For comparison, the Qwen3.8-Flash-Next IQ3_S baseline on the same box was
 it also ran with **vision on** (`--vision gpu` since 0.5.0), so its decode
 sample carries the resident encoder's VRAM cost. Qwen4 at UD-Q4_K_XL beats it
 on both, with every expert resident and zero swap; test shapes differ
-(footnotes below).
+(footnotes below). QFN was re-measured on the same harness on 2026-12-09
+(§ QFN 3.8 vs Qwen4 A/B): 54 base / 120 MTP decode, 379-381 prefill.
 
 #### Tuning pass — MTP and vision placement (2026-12-08)
 
@@ -132,6 +133,34 @@ on a realistic 340-token image (0.37 s vs 0.36 s CPU), a 6.3 s lazy tower
 load on first use and 907 MiB of VRAM; the CPU tower stays. Answers were
 "42" in every arm on 5x7 pixel-font images at two sizes (the earlier "4" was
 a 3x5/16 px test image, not a model error).
+
+#### QFN 3.8 vs Qwen4 A/B — same harness (2026-12-09)
+
+To compare against the prior model on the current install instead of the
+historical engine line, QFN 3.8 IQ3_S was re-seeded to the SSD (it cannot run
+at spec from the HDD: 1-2 tok/s), measured in two arms, then removed; the
+Qwen4 SSD pair, unit and config were restored and **SHA-256 verified**
+(`/srv/ai/models/strata/backup-20261209/`). Same harness inside the CT
+(`/root/bench.py`, engine-log timings): 3x 520-token decode
+(`reasoning_effort: none`), 129-token thinking, a fresh 5.5k prefill, and
+224x224 / 1200x900 images cold+warm, one restart per arm.
+
+| Arm | decode 520 tok | thinking 129 | prefill 5.5k | vision warm small/large | drafts |
+|---|---|---|---|---|---|
+| QFN 3.8 IQ3_S base (no MTP) | 53.9 / 54.4 | 29.2 | 379 | 0.49 / 0.53 s | 5.8% |
+| QFN 3.8 IQ3_S MTP (`--spec 4`) | 118.5 / 120.5 | 30.4 | 381 | 0.42 / 0.41 s | 95.8% (decode 99.7%) |
+| **Qwen4 UD-Q4_K_XL MTP (live)** | **183.5 / 184.3 / 185.5** | **147.3** | **1,595** | **0.14 / 0.15 s** | 90.0% |
+
+Numbers are engine-internal; the Qwen4 row's client wall is 168 tok/s. The
+first decode after a restart is cold and excluded (QFN MTP 53.1, base 31.9).
+QFN's MTP gives 2.2x on repetitive decode (99.7% acceptance) but reasoning
+text accepts ~70% and stays ~30 tok/s, so Qwen4's advantage is largest on
+thinking (**4.8x**) and prefill (**4.2x**). QFN's vision budget spends ~3x
+the prompt tokens on the large image (1,025 vs 338). Restore checked: unit
+`1c9ce6…`, config `5be26e…`, SSD `419b93…`/`669b6a…`, `/health` qwen4,
+10,240 experts, 25,848 MiB VRAM. Laptop reference (Q4 IQ2_S, RTX 2060 6 GB):
+47.5 decode, 525 prefill, 0.44/0.40 s warm vision. **Gotcha:** a native IQ
+pack must keep `--spec T` (T>=2) even with MTP off.
 
 Remaining: 1M context, A/B vs the staged UD-IQ3_XXS, `q4_*` registry entries
 in `strata-switch-model.sh`, abliterated branch restore-or-retire.

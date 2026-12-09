@@ -80,8 +80,8 @@ Active items in progress. These are the current focus areas.
   0.5.4 long-context ladder measured 567-589; not the 5,529-token test (it
   predates 0.5.0 vision, but text prefill is unaffected by the encoder).
   IQ3_S ran with the expert cache split VRAM/RAM (12.6-15.7k slots, ~90% hit)
-  vs Qwen4 all-resident, and its pair is no longer on the SSD — so this stays
-  a historical column.
+  vs Qwen4 all-resident. The pair is not resident on the SSD between tests; it
+  was temporarily re-seeded for the 2026-12-09 A/B below.
 
   MTP gives **~1.5-1.6x decode**, ~1.4x on thinking text; prefill is unchanged
   (noise ±12% between restarts). Engine-internal decode in the log is
@@ -94,6 +94,30 @@ Active items in progress. These are the current focus areas.
   preloaded at start). Keep the default CPU tower. Every arm read the 5x7
   pixel-font "42" correctly at both sizes — the earlier "4" was the 3x5/16 px
   test image, not a model error.
+- [x] **QFN 3.8 vs Qwen4 apples-to-apples — DONE 2026-12-09.** QFN 3.8 IQ3_S
+  was re-seeded to the SSD (it cannot run at spec from the HDD: 1-2 tok/s),
+  measured in two arms, then removed; the Qwen4 SSD pair, unit and config were
+  restored and **SHA-256 verified**. Same harness inside the CT
+  (`/root/bench.py`, engine-log timings): 3x 520-token decode
+  (`reasoning_effort: none`), 129-token thinking, a fresh 5.5k prefill, and
+  224x224 / 1200x900 images cold+warm. Engine tok/s:
+
+  | Arm | decode 520 tok | thinking 129 | prefill 5.5k | vision warm small/large | drafts |
+  |---|---|---|---|---|---|
+  | QFN 3.8 IQ3_S base (no MTP) | 53.9 / 54.4 | 29.2 | 379 | 0.49 / 0.53 s | 5.8% |
+  | QFN 3.8 IQ3_S MTP (`--spec 4`) | 118.5 / 120.5 | 30.4 | 381 | 0.42 / 0.41 s | 95.8% (decode 99.7%) |
+  | **Qwen4 UD-Q4_K_XL MTP (live)** | **183.5 / 184.3 / 185.5** | **147.3** | **1,595** | **0.14 / 0.15 s** | 90.0% |
+
+  Verdict: Qwen4 is **1.53x** QFN-MTP decode, **4.8x** on reasoning tokens,
+  **4.2x** on prefill. QFN on the current engine beats its old 41-54 record
+  (54 base / 120 MTP), but its reasoning tokens stay ~30 tok/s even with MTP
+  (~70% acceptance there; 99.7% on the repetitive decode test). QFN's
+  1024-token vision budget spends ~3x the prompt tokens on the large image
+  (1,025 vs Qwen4's 338). Restore verified: unit `1c9ce6…`, config `5be26e…`,
+  SSD `419b93…`/`669b6a…`; `/health` qwen4, MTP loaded, 10,240/10,240 experts,
+  25,848 MiB VRAM. Laptop reference (Q4 IQ2_S, RTX 2060 6 GB): 47.5 decode,
+  525 prefill, 0.44/0.40 s warm vision. **Gotcha:** a native IQ pack must keep
+  `--spec T` (T>=2) even with MTP off, or the engine refuses to start.
 - [ ] **Qwen4 tuning candidates (open)** — (a) context 262,144 → 1M (UD GGUF
   limit upstream) once long-context behaviour is checked; (b) A/B UD-Q4_K_XL
   vs the staged UD-IQ3_XXS; (c) once the config shape is final, add `q4_*`
